@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {chromium} from '@playwright/test';
+import {imageType,MAX_POSTER_BYTES} from '../shared/relay-posters.js';
+import {uploadAsset} from '../shared/upload-asset.js';
+import {validateCatalog,publicCatalog} from '../shared/catalog.js';
+const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=';
+const ref={manifest:'a'.repeat(64),account:'1.2.0.tape',servers:['relay1.taperelay.com:443']};
+assert.equal(imageType(Buffer.from(png,'base64')),'image/png');assert.throws(()=>imageType(new TextEncoder().encode('<svg/>')));
+let uploaded;const controller={epoch:1,session:{},abort:new AbortController(),assert:async()=>ref};
+const sdk={sessionAuth:()=>({}),createTapeStore:()=>({upload:async(file,options)=>{uploaded=options;return {manifest:ref.manifest,settled:Promise.resolve()};},check:async()=>({servers:{ok:true}})})};
+await uploadAsset({sdk,controller,file:new File([Buffer.from(png,'base64')],'poster.png'),kind:'poster'});assert.equal(uploaded.contentType,'image/png');
+await assert.rejects(()=>uploadAsset({sdk,controller,file:new File(['<svg/>'],'poster.svg'),kind:'poster'}));
+await assert.rejects(()=>uploadAsset({sdk,controller,file:{size:MAX_POSTER_BYTES+1},kind:'poster'}),/8 MiB/);
+assert.throws(()=>validateCatalog([{id:'x',title:'x',type:'短片',year:2026,length:10,posterRelay:{...ref,manifest:'bad'}}]));
+const film={id:'poster-film',title:'海报测试',type:'旅行',year:2026,length:10,status:'published',featured:true,image:'',posterRelay:ref};assert.deepEqual(publicCatalog([film]).films[0].posterRelay,ref);
+const browser=await chromium.launch({channel:'msedge',headless:true});const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const owner='0x'+'1'.repeat(40);
+try{
+ await page.addInitScript(({owner})=>{window.ethereum={on(){},removeListener(){},async request({method}){if(method==='eth_chainId')return '0xc4';if(method==='eth_accounts'||method==='eth_requestAccounts')return [owner];throw new Error(method);}};},{owner});
+ await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=Uint8Array.from(atob('${png}'),c=>c.charCodeAt(0));export const createKernel=()=>({resolve:async()=>({status:'ok',holder:'${owner}',container:'${owner}'})});export const normalizeCircuitInput=s=>s.endsWith('.tape')?s:s+'.tape';export const readDiscovery=async()=>({status:'ok',primaryNames:['relay1.taperelay.com:443'],serverNames:['relay1.taperelay.com:443']});export const eip1193Wallet=()=>({});export const authorizeSession=async()=>({privateKey:new Uint8Array([9]),delegation:{},expires:Date.now()/1000+3600});export const delegationSigner=()=>'${owner}';export const sessionAuth=()=>({});export const createTapeStore=()=>({upload:async()=>({manifest:'${ref.manifest}',settled:Promise.resolve()}),check:async()=>({servers:{'relay1.taperelay.com:443':{ok:true}}})});export const createStoreClient=()=>({});export const readObject=async()=>new Uint8Array();export const parseManifest=()=>({size:bytes.length});export const readFile=async()=>bytes;`}));
+ await page.goto('http://127.0.0.1:5173/admin.html',{waitUntil:'domcontentloaded'});await page.locator('#circuit-input').fill('1.2.0');await page.locator('[data-integrate=connect]').click();await page.locator('.access-wall').waitFor({state:'hidden'});
+ await page.goto('http://127.0.0.1:5173/admin.html#resources',{waitUntil:'domcontentloaded'});await page.locator('#upload-kind').selectOption('poster');assert.ok((await page.locator('#upload-video').getAttribute('accept')).includes('image/png'));
+ await page.locator('#upload-film').selectOption('mountains');await page.locator('#upload-video').setInputFiles({name:'poster.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await page.locator('[data-integrate=upload]').click();await page.waitForFunction(()=>document.querySelector('#integration-status').textContent.includes('海报上传完成'));
+ const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('oyt-catalog-v1')));assert.deepEqual(saved.find(f=>f.id==='mountains').posterRelay,ref);
+ await page.locator('[data-edit=mountains]').click();await page.locator('#poster-preview img[data-poster-state=ready]').waitFor();await page.locator('[name=title]').fill('新标题');await page.locator('#film-form button[type=submit]').click();assert.ok((await page.evaluate(()=>JSON.parse(localStorage.getItem('oyt-catalog-v1')))).find(f=>f.id==='mountains').posterRelay);
+ await page.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});await page.locator('.hero-image[data-poster-state=ready]').waitFor();assert.match(await page.locator('.hero-image').getAttribute('src'),/^blob:/);assert.ok(await page.locator('.hero-image').evaluate(img=>img.complete&&img.naturalWidth>0));
+ await page.goto('http://127.0.0.1:5173/#/library',{waitUntil:'domcontentloaded'});await page.locator('[data-relay-poster=mountains][data-poster-state=ready]').waitFor();
+ await page.goto('http://127.0.0.1:5173/#/film/mountains',{waitUntil:'domcontentloaded'});await page.locator('.detail-hero[data-poster-state=ready]').waitFor();assert.ok((await page.locator('.detail-hero').getAttribute('style')).includes('blob:'));
+ await page.goto('http://127.0.0.1:5173/#/watch/mountains',{waitUntil:'domcontentloaded'});await page.locator('video[data-poster-state=ready]').waitFor();assert.match(await page.locator('video').getAttribute('poster'),/^blob:/);
+ assert.deepEqual(errors,[]);console.log('PASS: poster format/size validation, wallet-gated upload, persistence through editing, catalog export, verified reads and all viewer poster surfaces.');
+}finally{await browser.close();}

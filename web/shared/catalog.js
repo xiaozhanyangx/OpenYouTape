@@ -29,7 +29,7 @@ export function validateCatalog(input){
   if(!Number.isInteger(out.year)||out.year<1888||out.year>2100||!Number.isFinite(out.length)||out.length<=0||out.length>2000)throw new Error('请检查年份与时长');
   for(const key of ['image','video']){const value=String(f[key]??'').trim();if(value.length>2000)throw new Error('资源链接过长');if(value){let u;try{u=new URL(value);}catch{throw new Error('请填写完整 HTTPS 资源链接');}if(u.protocol!=='https:'||u.username||u.password)throw new Error('资源仅支持无凭据的 HTTPS 地址');}out[key]=value;}
   out.color=/^#[a-f0-9]{6}$/i.test(f.color||'')?f.color:'#839582';
-  if(f.relay){const r=f.relay;if(!/^[a-f0-9]{64}$/.test(r.manifest)||!/^\d+\.2\.\d+\.tape$/.test(r.account)||!Array.isArray(r.servers)||r.servers.length<1||r.servers.length>8||r.servers.some(s=>!/^([a-z0-9-]+\.)+[a-z0-9-]+:(443|4246)$/.test(s)))throw new Error('TapeRelay 文件引用无效');out.relay={manifest:r.manifest,account:r.account,servers:[...r.servers]};}
+  for(const key of ['relay','posterRelay'])if(f[key]){const r=f[key];if(!/^[a-f0-9]{64}$/.test(r.manifest)||!/^\d+\.2\.\d+\.tape$/.test(r.account)||!Array.isArray(r.servers)||r.servers.length<1||r.servers.length>8||r.servers.some(s=>!/^([a-z0-9-]+\.)+[a-z0-9-]+:(443|4246)$/.test(s)))throw new Error('TapeRelay 文件引用无效');out[key]={manifest:r.manifest,account:r.account,servers:[...r.servers]};}
   out.status=['published','draft','offline'].includes(f.status)?f.status:'published';out.demo=f.demo===true;out.featured=f.featured===true;out.updatedAt=typeof f.updatedAt==='string'?f.updatedAt:new Date().toISOString();
   return out;
  });
