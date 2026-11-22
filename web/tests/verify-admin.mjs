@@ -37,7 +37,7 @@ try{
  await page.locator('[data-edit="test-film"]').waitFor({state:'detached'});
  assert.equal(await page.locator('[data-edit="test-film"]').count(),0);
  await page.goto('http://127.0.0.1:5173/admin.html#publish');
- const downloadPromise=page.waitForEvent('download');await page.locator('[data-action="export"]').click();const download=await downloadPromise;assert.equal(download.suggestedFilename(),'openyoutape-catalog.json');
+ const downloadPromise=page.waitForEvent('download');await page.locator('[data-action="export"]').click();const download=await downloadPromise;assert.equal(download.suggestedFilename(),'youtape-catalog.json');
  await page.locator('#import-file').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('[{"id":"bad"}]')});
  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('导入失败'));
  const importFilm={id:'imported',title:'导入影片',type:'实验分类',year:2025,length:15,status:'published',featured:true};
