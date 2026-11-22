@@ -30,19 +30,52 @@ OpenYouTape 基于 **[DeWEB 链上网站](https://tapekit.org/) + [TapeRelay 分
 
 ### 🔄 一部影片怎样出现在网站上？
 
-```text
-维护者添加影片资料
-        ↓
-把视频上传到 TapeRelay
-        ↓
-在后台将影片上架，并检查本地预览
-        ↓
-通过钱包确认，将网站和公开片库发布到 DeWEB
-        ↓
-观众打开网站，选择影片并播放
+```mermaid
+flowchart TB
+    subgraph Local["🛠️ 维护者的电脑"]
+        Maintainer["维护者"]
+        Admin["OpenYouTape 管理后台<br/>编辑影片 · 上传视频 · 上架发布"]
+        Wallet["管理员钱包<br/>持有人验证 · 签名授权"]
+        Drafts[("本地草稿与管理资料")]
+        Maintainer --> Admin
+        Wallet -. "确认授权与发布交易" .-> Admin
+        Admin <-->|"保存与读取"| Drafts
+    end
+
+    subgraph Chain["🌐 DeWEB · 链上网站"]
+        Website["电路容器网站<br/>网页 · 播放器 · 已上架片库"]
+    end
+
+    subgraph Storage["📦 TapeRelay · 多节点视频存储"]
+        Node1["通信节点 A<br/>视频副本"]
+        Node2["通信节点 B<br/>视频副本"]
+        Node3["通信节点 C<br/>视频副本"]
+    end
+
+    subgraph Audience["🎬 观众端 · 无需账号或钱包"]
+        Browser["观众浏览器<br/>浏览片库 · 校验视频 · 在线播放"]
+        Personal[("本地收藏与观看进度")]
+        Browser <-->|"保存与读取"| Personal
+    end
+
+    Admin -->|"① 上传视频"| Node1
+    Admin -->|"① 上传副本"| Node2
+    Admin -->|"① 上传副本"| Node3
+    Admin -->|"② 钱包确认后发布网页、片库与视频引用"| Website
+    Website -->|"③ 加载网站与片库"| Browser
+    Node1 -->|"④ 按需读取视频块"| Browser
+    Node2 -. "其他可用副本" .-> Browser
+    Node3 -. "其他可用副本" .-> Browser
+
+    classDef management fill:#34261c,stroke:#ff7041,color:#fff;
+    classDef deweb fill:#183a30,stroke:#76c7a6,color:#fff;
+    classDef relay fill:#1c3048,stroke:#80b4ed,color:#fff;
+    class Admin,Wallet management;
+    class Website deweb;
+    class Node1,Node2,Node3 relay;
 ```
 
-视频本身不写入 DeWEB 容器。网站片库记录视频的位置，播放时由浏览器从 TapeRelay 读取视频。
+按图中的 **① 上传 → ② 发布 → ③ 打开网站 → ④ 播放视频** 完成一次放映。视频不写入 DeWEB 容器；公开片库记录视频引用，观众浏览器从 TapeRelay 按需读取并校验内容。多副本由管理端上传，节点之间不会自动同步；草稿和观看记录分别留在维护者与观众的电脑上。
 
 ### 📦 数据保存在哪里？
 
