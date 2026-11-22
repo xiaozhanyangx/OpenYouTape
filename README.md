@@ -1,8 +1,8 @@
 ![OpenYouTape — 开源去中心化影视网站](docs/assets/openyoutape-logo.png)
 
-🎬 **基于 DeWEB 与 TapeRelay 的开源去中心化影视网站。**
+🎬 **基于 [DeWEB](https://tapekit.org/) 与 [TapeRelay](https://taperelay.com/) 的开源去中心化影视网站。**
 
-OpenYouTape 基于 **DeWEB 链上网站 + TapeRelay 分布式文件存储**，将网站页面和公开片库发布到链上容器，将视频存放在多个通信节点，由观众浏览器读取并校验内容。维护者使用钱包签名授权上传和发布，无需自建中心化业务后端或数据库；观众无需注册账号或连接钱包，即可浏览片库、在线播放。
+OpenYouTape 基于 **[DeWEB 链上网站](https://tapekit.org/) + [TapeRelay 分布式文件存储](https://taperelay.com/)**，将网站页面和公开片库发布到链上容器，将视频存放在多个通信节点，由观众浏览器读取并校验内容。维护者使用钱包签名授权上传和发布，无需自建中心化业务后端或数据库；观众无需注册账号或连接钱包，即可浏览片库、在线播放。
 
 前端使用 **原生 JavaScript、HTML 和 CSS**，通过 **TapeRelay / TapeStore SDK** 接入存储与播放，通过 **X Layer 链上合约和钱包签名**管理发布权限。**Node.js + esbuild** 仅用于本地构建和管理工具运行，不作为网站的常驻业务服务器。
 
@@ -18,7 +18,7 @@ OpenYouTape 基于 **DeWEB 链上网站 + TapeRelay 分布式文件存储**，�
 | 管理后台 | 添加影片、上传视频、上架下架、发布更新 | 运行在维护者自己的电脑上 |
 | 视频存储 | 保存视频文件，供观众在线播放 | 存放在 TapeRelay 节点上 |
 
-**DeWEB 可以理解为存放网站页面的地方，TapeRelay 可以理解为存放视频的地方。**本地管理后台把这两部分连接起来，让维护者在一个界面里管理自己的影视站。
+**[DeWEB](https://tapekit.org/) 可以理解为存放网站页面的地方，[TapeRelay](https://taperelay.com/) 可以理解为存放视频的地方。**本地管理后台把这两部分连接起来，让维护者在一个界面里管理自己的影视站。
 
 ### ✨ 现在可以做什么？
 
