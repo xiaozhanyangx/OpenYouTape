@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="184" viewBox="0 0 720 184" role="img" aria-labelledby="title description">
+  <title id="title">OpenYouTape</title>
+  <desc id="description">Orange play symbol with the OpenYouTape wordmark. An open-source decentralized cinema powered by DeWEB and TapeRelay.</desc>
+  <rect x="1" y="1" width="718" height="182" rx="24" fill="#101410" stroke="#2d3529" stroke-width="2"/>
+  <g transform="translate(52 43)">
+    <rect x="0" y="0" width="94" height="94" rx="25" fill="#ff7041" transform="rotate(-7 47 47)"/>
+    <path d="M36 25 69 47 36 69Z" fill="#142015" stroke="#142015" stroke-width="5" stroke-linejoin="round"/>
+  </g>
+  <text x="175" y="98" fill="#f5f3ec" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="55" font-weight="750" letter-spacing="-2">OpenYou<tspan fill="#ff7041">Tape</tspan></text>
+  <text x="178" y="130" fill="#a0ac95" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="500" letter-spacing="2.5">OPEN SOURCE. OPEN CINEMA.</text>
+  <path d="M647 49h20m-10-10v20" stroke="#ff7041" stroke-width="2" stroke-linecap="round"/>
+</svg>
