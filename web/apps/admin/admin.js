@@ -1,3 +1,4 @@
+import '../../shared/theme.js';
 import {hydratePosters,attachPoster,posterSource,posterMarker} from '../../shared/relay-posters.js';
 let posterCleanup=()=>{},previewCleanup=()=>{};
 import {setupIntegration} from './integration.js';

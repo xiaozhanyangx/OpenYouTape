@@ -4,3 +4,62 @@
  .connection-panel{background:#222b19;border-bottom:1px solid #465332;padding:15px 35px;font-size:12px;line-height:1.8}.connection-panel>span{margin-left:12px;color:#adbc9b;word-break:break-all}.connection-panel>button{float:right;background:none;color:#ffac7a}.connection-panel p{margin:5px 0 0;color:#e5c39a;white-space:pre-wrap;overflow-wrap:anywhere}.access-wall{position:fixed;inset:0;background:#0e140cf5;z-index:100;display:grid;place-items:center;padding:22px;overflow:auto}.access-wall[hidden]{display:none}.access-card{padding:38px;max-width:600px;width:100%;border:1px solid #465437;border-radius:15px;background:#1b2316;box-shadow:0 30px 100px #0008}.access-card h1{font-size:30px;margin:23px 0 18px}.access-card p{color:#b2c29f;font-size:14px}.access-card label{display:block;margin:25px 0 20px;font-size:14px}.access-card input{margin-top:10px}.access-card .button{margin:0 10px 12px 0}.access-locked .admin-main,.access-locked .sidebar{visibility:hidden}.publish-card pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:18px;background:#10170c;color:#b0c49a;border-radius:6px;max-height:350px;overflow:auto;font-size:12px}.publish-card label{display:block;margin-bottom:20px}.publish-card label input,.publish-card label select{margin-top:9px}.publish-card+.publish-grid,.publish-grid+.publish-card{margin-top:25px}
  .publish-card [hidden]{display:none!important}
  .publish-card+.publish-card{margin-top:25px}
+
+/* Keep the theme control reachable before the wallet is connected. */
+.access-locked .admin-top .theme-toggle{visibility:visible;position:fixed;top:18px;right:22px;z-index:101}
+:root[data-theme="light"] .admin-body{background:#f7f8fa}
+:root[data-theme="light"] .sidebar{background:#fff;border-color:#dfe4e9}
+:root[data-theme="light"] .sidebar nav a{color:#626d79}
+:root[data-theme="light"] .sidebar nav a.active{color:#ab3c1a;background:#fff0e9;border-color:#f3d1c2}
+:root[data-theme="light"] .workspace-label,:root[data-theme="light"] .sidebar-bottom p{color:#697583}
+:root[data-theme="light"] .sidebar-bottom a{color:#34404d}
+:root[data-theme="light"] .local-badge{border-color:#d5dce3;color:#586574}
+:root[data-theme="light"] .admin-top{border-color:#dfe4e9;color:#586574}
+:root[data-theme="light"] .avatar{background:#e7ecf2;color:#34404d}
+:root[data-theme="light"] .admin-heading p{color:#626d79}
+:root[data-theme="light"] .stat-card{background:linear-gradient(130deg,#fff,#f0f4f8);border-color:#dfe4e9}
+:root[data-theme="light"] .stat-card>span,:root[data-theme="light"] .stat-card strong small,:root[data-theme="light"] .stat-card p{color:#626d79}
+:root[data-theme="light"] .admin-panel{background:#fff;border-color:#dfe4e9}
+:root[data-theme="light"] .panel-heading p,:root[data-theme="light"] .panel-heading>a{color:#626d79}
+:root[data-theme="light"] th{background:#eef2f6;color:#586574}
+:root[data-theme="light"] td{border-color:#e4e8ed;color:#455160}
+:root[data-theme="light"] td small,:root[data-theme="light"] .table-film small{color:#697583}
+:root[data-theme="light"] .table-film strong{color:#232a32}
+:root[data-theme="light"] .poster-placeholder{background:#edf1f5;color:#697583}
+:root[data-theme="light"] .featured-label{color:#a84b25;border-color:#e7bfa8}
+:root[data-theme="light"] .published{background:#e7f3e7;color:#356d3b}
+:root[data-theme="light"] .draft{background:#fff3d8;color:#806123}
+:root[data-theme="light"] .offline{background:#edf0f4;color:#626d79}
+:root[data-theme="light"] .row-actions button{color:#455160}
+:root[data-theme="light"] .row-actions .delete-link{color:#b34835}
+:root[data-theme="light"] .checklist p,:root[data-theme="light"] .checklist li,:root[data-theme="light"] .mock-box,:root[data-theme="light"] .mock-box small{color:#626d79}
+:root[data-theme="light"] .mock-box{border-color:#c8d1db;background:#f7f8fa}
+:root[data-theme="light"] .admin-footer{background:transparent;color:#697583}
+:root[data-theme="light"] .admin-body input,:root[data-theme="light"] .admin-body textarea,:root[data-theme="light"] .admin-body select{background:#fff;border-color:#cbd4dd;color:#232a32;color-scheme:light}
+:root[data-theme="light"] .admin-body :is(input,textarea)::placeholder{color:#788491}
+:root[data-theme="light"] .table-caption,:root[data-theme="light"] .table-caption span,:root[data-theme="light"] .admin-empty{color:#626d79}
+:root[data-theme="light"] .resource-row{border-color:#e4e8ed}
+:root[data-theme="light"] .resource-row p,:root[data-theme="light"] .category-card p,:root[data-theme="light"] .admin-note{color:#626d79}
+:root[data-theme="light"] .resource-icon{background:#eef2f6;color:#586574}
+:root[data-theme="light"] .category-icon{color:#c94a24}
+:root[data-theme="light"] .publish-card p{color:#626d79}
+:root[data-theme="light"] .publish-step{border-color:#e4e8ed;color:#455160}
+:root[data-theme="light"] .publish-step span{color:#b1411d}
+:root[data-theme="light"] .admin-body dialog{background:#fff;border-color:#d5dce3;color:#232a32;box-shadow:0 20px 90px #26374d30}
+:root[data-theme="light"] .admin-body dialog::backdrop{background:#26374d66}
+:root[data-theme="light"] .editor-fields label,:root[data-theme="light"] .editor-aside label{color:#455160}
+:root[data-theme="light"] .preview-poster{background:#edf1f5;border-color:#bdc8d4;color:#697583}
+:root[data-theme="light"] .field-note,:root[data-theme="light"] #confirm-dialog p{color:#626d79}
+:root[data-theme="light"] .dialog-footer{border-color:#dfe4e9}
+:root[data-theme="light"] .form-error{color:#b34835}
+:root[data-theme="light"] .connection-panel{background:#eef2f6;border-color:#d5dce3}
+:root[data-theme="light"] .connection-panel>span{color:#586574}
+:root[data-theme="light"] .connection-panel>button{color:#a63d1b}
+:root[data-theme="light"] .connection-panel p{color:#805722}
+:root[data-theme="light"] .access-wall{background:#f0f3f8f5}
+:root[data-theme="light"] .access-card{background:#fff;border-color:#d5dce3;box-shadow:0 30px 100px #26374d1f}
+:root[data-theme="light"] .access-card p{color:#626d79}
+:root[data-theme="light"] .access-card .form-error{color:#b34835}
+:root[data-theme="light"] .publish-card pre{background:#f0f3f7;color:#455160}
+:root[data-theme="light"] .admin-body a:hover,:root[data-theme="light"] .row-actions button:hover{color:#ab3c1a}
+@media(max-width:760px){.admin-top>div{gap:12px}.admin-top .theme-toggle{padding:6px 9px}}

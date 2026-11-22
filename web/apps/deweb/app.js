@@ -1,3 +1,4 @@
+import '../../shared/theme.js';
 import {sourcesOf} from '../../shared/media.js';
 import {setupPlayback} from './player-controls.js';
 import {hydratePosters,posterSource,posterMarker} from '../../shared/relay-posters.js';
