@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101110"><title>OpenYouTape — 好故事，自由放映</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header class="header"><a class="brand" href="#/" aria-label="OpenYouTape 首页"><span class="logo-mark">▶</span>OpenYou<span>Tape</span></a><nav aria-label="主导航"><a href="#/" data-nav="home">发现</a><a href="#/library" data-nav="library">全部影片</a><a href="#/collection" data-nav="collection">我的片单 <span id="saved-count">0</span></a></nav><div class="header-tools"><button id="search-toggle" class="icon-button" aria-label="搜索影片">⌕</button><a class="open-label" href="admin.html">管理后台</a><a class="github-link" href="#/about" title="关于 OpenYouTape">关于项目</a></div></header>
+<div id="search-panel" hidden><form id="search-form"><label for="global-search">寻找你的下一部好片</label><div><input id="global-search" type="search" placeholder="搜索片名、导演、题材…" autocomplete="off"><button class="button primary">搜索</button><button type="button" id="search-close" class="icon-button" aria-label="关闭搜索">×</button></div></form></div>
+<main id="app"></main>
+<footer><a class="brand" href="#/">OpenYou<span>Tape</span><span class="footer-dot">.</span></a><p>让好故事，被更多人看见。</p><div class="footer-bottom"><span>由 DeWEB 与 TapeRelay 构想驱动 <span class="muted">· 当前为 Mock 界面原型</span></span><span>无需账号，自由探索 <span class="orange">✳</span></span></div></footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body></html>

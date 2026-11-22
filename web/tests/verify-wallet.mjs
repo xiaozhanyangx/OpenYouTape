@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {WalletController} from '../apps/admin/wallet-controller.js';
+const owner='0x'+'1'.repeat(40),other='0x'+'2'.repeat(40);let address=owner,holder=owner,chain='0xc4',signed=0,sent=0;
+const events={};const provider={on:(k,v)=>events[k]=v,request:async({method})=>{if(method==='eth_chainId')return chain;if(method==='eth_accounts'||method==='eth_requestAccounts')return [address];if(method==='eth_sendTransaction'){sent++;return '0x123';}if(method==='eth_getTransactionReceipt')return {status:'0x1'};throw new Error(method);}};
+const sdk={createKernel:()=>({resolve:async()=>({status:'ok',holder,container:other})}),normalizeCircuitInput:s=>s.endsWith('.tape')?s:s+'.tape',readDiscovery:async()=>({status:'ok',primaryNames:['relay1.taperelay.com:443'],serverNames:['relay1.taperelay.com:443']}),eip1193Wallet:()=>({}),authorizeSession:async()=>{signed++;return {privateKey:new Uint8Array([9]),delegation:{},expires:Date.now()/1000+3600};},delegationSigner:()=>owner};
+const c=new WalletController({sdk,provider});await c.connect('1.2.0');assert.equal(signed,1);await c.assert();const key=c.session.privateKey;events.accountsChanged();assert.equal(c.identity,null);assert.equal(key[0],0);await assert.rejects(()=>c.assert());
+address=other;await assert.rejects(()=>c.connect('1.2.0'),/不是/);assert.equal(signed,1,'Non-owner cannot obtain authorization');address=owner;await c.connect('1.2.0');holder=other;await assert.rejects(()=>c.assert(),/变化/);assert.equal(c.identity,null);
+holder=owner;await c.connect('1.2.0');const transport=await c.chain();address=other;await assert.rejects(()=>transport.send({to:other,data:'0x'}));assert.equal(sent,0,'Account rechecked before sending');
+address=owner;await c.connect('1.2.0');c.session.expires=0;await assert.rejects(()=>c.assert(),/失效/);await assert.rejects(()=>new WalletController({sdk}).connect('1.2.0'),/钱包/);
+const originalSigner=sdk.delegationSigner;sdk.delegationSigner=()=>other;await assert.rejects(()=>c.connect('1.2.0'),/签名校验失败/);assert.equal(c.session,null);sdk.delegationSigner=originalSigner;
+const originalAuthorize=sdk.authorizeSession;sdk.authorizeSession=async()=>{throw Object.assign(new Error('用户取消'),{code:4001});};await assert.rejects(()=>c.connect('1.2.0'),/用户取消/);assert.equal(c.identity,null);sdk.authorizeSession=originalAuthorize;
+console.log('PASS: owner gate, signature verification, account switch, owner transfer, expiration, and per-transaction recheck.');
