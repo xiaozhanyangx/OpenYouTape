@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="docs/assets/openyoutape-logo.svg" alt="OpenYouTape — 开源去中心化影视网站" width="600">
-</p>
+![OpenYouTape — 开源去中心化影视网站](docs/assets/openyoutape-logo.png)
 
-<p align="center">🎬 <strong>基于 DeWEB 与 TapeRelay 的开源去中心化影视网站。</strong></p>
+🎬 **基于 DeWEB 与 TapeRelay 的开源去中心化影视网站。**
 
 OpenYouTape 基于 **DeWEB 链上网站 + TapeRelay 分布式文件存储**，将网站页面和公开片库发布到链上容器，将视频存放在多个通信节点，由观众浏览器读取并校验内容。维护者使用钱包签名授权上传和发布，无需自建中心化业务后端或数据库；观众无需注册账号或连接钱包，即可浏览片库、在线播放。
 
