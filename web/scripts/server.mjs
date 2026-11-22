@@ -10,7 +10,7 @@ http.createServer(async (req,res) => {
   try {
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
     const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname),relative=pathname==='/'?'index.html':pathname.slice(1);
-    const isPublic=/^release-template\/(index\.html|style\.css|app\.js|sdk\.bundle\.js|catalog\.json)$/.test(relative);
+    const isPublic=/^release-template\/(index\.html|style\.css|app\.js|sdk\.bundle\.js|site-config\.json)$/.test(relative);
     if(!allowed.has(relative)&&!isPublic){res.writeHead(404).end();return;}
     const base=isPublic?publicRoot:root;
     const path = resolve(base,isPublic?relative.slice('release-template/'.length):relative);

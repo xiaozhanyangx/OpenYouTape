@@ -1,12 +1,12 @@
 import {build} from 'esbuild';
-import {mkdir,readFile,writeFile,copyFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,copyFile,rm} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {publicCatalog} from '../shared/catalog.js';
+import {siteConfig} from '../shared/catalog-relay.js';
 const root=fileURLToPath(new URL('..',import.meta.url));process.chdir(root);
-const arg=process.argv.indexOf('--catalog');
-if(arg>=0&&!process.argv[arg+1])throw new Error('--catalog 需要管理备份 JSON 的路径');
-let catalog={version:1,films:[]};
-if(arg>=0){const source=JSON.parse(await readFile(process.argv[arg+1],'utf8'));catalog=publicCatalog(Array.isArray(source)?source:source.films);}
+if(process.argv.includes('--catalog'))throw new Error('片库请通过管理后台上传到 TapeRelay；网页构建使用 --circuit <电路编号>');
+const arg=process.argv.indexOf('--circuit');
+if(arg>=0&&!process.argv[arg+1])throw new Error('--circuit 需要网站电路编号');
+const config=siteConfig(arg>=0?process.argv[arg+1]:'');
 for(const directory of ['dist/admin','dist/deweb'])await mkdir(directory,{recursive:true});
 const common={bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true,external:['node:*','./sdk.bundle.js']};
 await build({...common,entryPoints:['shared/sdk-entry.js'],outfile:'dist/admin/sdk.bundle.js'});
@@ -17,6 +17,5 @@ await copyFile('apps/admin/index.html','dist/admin/admin.html');await copyFile('
 await copyFile('apps/deweb/index.html','dist/admin/index.html');
 await copyFile('apps/deweb/style.css','dist/admin/style.css');
 let html=await readFile('apps/deweb/index.html','utf8');html=html.replace('<a class="open-label" href="admin.html">管理后台</a>','').replace('当前为 Mock 界面原型','公开影片目录');
-await writeFile('dist/deweb/index.html',html);await copyFile('apps/deweb/style.css','dist/deweb/style.css');await copyFile('dist/admin/sdk.bundle.js','dist/deweb/sdk.bundle.js');await writeFile('dist/deweb/catalog.json',JSON.stringify(catalog,null,2));
-console.log(`Built dist/admin (local tools) and dist/deweb (public only, ${catalog.films.length} films).`);
-if(arg<0)console.log('Public catalog is empty. Export a populated ZIP in the admin, or build with --catalog <backup.json>.');
+await writeFile('dist/deweb/index.html',html);await copyFile('apps/deweb/style.css','dist/deweb/style.css');await copyFile('dist/admin/sdk.bundle.js','dist/deweb/sdk.bundle.js');await rm('dist/deweb/catalog.json',{force:true});await writeFile('dist/deweb/site-config.json',JSON.stringify(config,null,2));
+console.log(`Built dist/admin and dist/deweb. Catalog pointer: ${config.circuit||'(configure in admin)'} / catalog.`);

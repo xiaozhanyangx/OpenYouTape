@@ -17,13 +17,13 @@
 |---|---|
 | `npm ci` | 按锁文件安装依赖 |
 | `npm run dev` | 构建后启动本机管理工具和预览 |
-| `npm run serve` | 仅启动已有构建，不覆盖片库 |
-| `npm run build` | 构建管理端及空片库的公开模板 |
-| `npm run build -- --catalog ./backups/catalog.json` | 从备份生成只含已上架影片的公开目录 |
+| `npm run serve` | 仅启动已有构建，不覆盖入口配置 |
+| `npm run build` | 构建管理端及待配置的公开网页模板 |
+| `npm run build -- --circuit 123.2.0` | 构建指向指定电路 catalog 入口的公开网页 |
 | `npm run check` | 检查源码、构建脚本及测试语法 |
 | `npm run verify` | 钱包权限、前后台、发布隔离和构建回归 |
 
-Node.js 22.12+。浏览器回归测试需本机 Microsoft Edge，先保持 `npm run serve` 开启，再在另一个终端运行测试。测试使用隔离上下文；构建测试结束会恢复空公开模板，勿与正式构建同时运行。
+Node.js 22.12+。浏览器回归测试需本机 Microsoft Edge，先保持 `npm run serve` 开启，再在另一个终端运行测试。测试使用隔离上下文；构建测试结束会恢复待配置的公开模板，勿与正式构建同时运行。
 
 ## 输入与产物
 
@@ -33,6 +33,6 @@ Node.js 22.12+。浏览器回归测试需本机 Microsoft Edge，先保持 `npm 
 - `dist/admin/`：本机管理工具与观众预览，不公开部署。
 - `backups/`：可选的本地备份目录，已忽略，切勿当作公开资源。
 
-后台导出 JSON 含草稿；公开 ZIP / `dist/deweb/catalog.json` 只含已上架影片。默认影片、配图和演示视频仍是 mock 素材，真实发布时自行维护内容。
+后台导出 JSON 含草稿；TapeRelay 公开片库只含已上架影片。公开 ZIP / `dist/deweb/` 只含网页和 `site-config.json` 固定入口。默认影片、配图和演示视频仍是 mock 素材，真实发布时自行维护内容。
 
 SDK 固定 `0.1.0-test.132`，源码用原生 JS/CSS，esbuild 输出浏览器包。静态服务仅监听 `127.0.0.1:5173`，不接受业务写请求。真实上传、签名、主网发布、节点容量与 DeWEB 外壳播放仍需维护者验收；自动化不操作真实钱包。

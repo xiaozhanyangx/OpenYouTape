@@ -1,0 +1,74 @@
+export const CATALOG_POINTER='catalog';
+export const MAX_CATALOG_BYTES=8*1024*1024;
+
+export function siteConfig(circuit=''){
+ const account=String(circuit).trim().replace(/\.tape$/,'');
+ if(account&&!/^\d+\.2\.\d+$/.test(account))throw new Error('请填写 X Layer 网站电路编号，例如 123.2.0');
+ return {version:1,circuit:account?account+'.tape':'',pointer:CATALOG_POINTER};
+}
+
+function requirePointer(result){
+ if(!result.ok)throw new Error(result.reason==='not-found'?'尚未发布片库，请在管理后台点击“更新片库”。':'无法验证片库入口，请检查节点或稍后重试。');
+ if(result.conflict||result.signedBy!=='holder'||result.pointer.kind!=='manifest')throw new Error('片库入口存在冲突或不是持有人直接签名，请维护者重新发布。');
+ return result.pointer;
+}
+
+async function fileBytes(sdk,client,servers,hash){
+ const manifest=sdk.parseManifest(new TextDecoder('utf-8',{fatal:true}).decode(await sdk.readObject(client,servers,hash,{maxBytes:16384})));
+ if(!Number.isSafeInteger(manifest.size)||manifest.size<1||manifest.size>MAX_CATALOG_BYTES)throw new Error('公开片库大小必须在 1 字节至 8 MiB 之间');
+ const bytes=await sdk.readFile(client,servers,manifest);
+ if(bytes.length!==manifest.size)throw new Error('公开片库长度不符');
+ return bytes;
+}
+
+export async function loadRelayCatalog({sdk,config}){
+ if(config?.version!==1||config.pointer!==CATALOG_POINTER)throw new Error('网站入口配置无效');
+ const {circuit}=siteConfig(config.circuit);
+ if(!circuit)throw new Error('尚未配置网站电路，请通过管理后台导出或发布公开站点。');
+ const kernel=sdk.createKernel(),resolved=await kernel.resolve(circuit,{chainId:196});
+ if(resolved.status!=='ok'||!resolved.holder)throw new Error('无法读取网站电路持有人');
+ const discovery=await sdk.readDiscovery(kernel,resolved,circuit);
+ if(discovery.status!=='ok'||!discovery.serverNames?.length)throw new Error('网站节点配置不可用');
+ const client=sdk.createStoreClient({mirrors:'auto'}),servers=discovery.serverNames;
+ const pointer=requirePointer(await sdk.readPointer(client,servers,{account:circuit,name:CATALOG_POINTER,holder:resolved.holder}));
+ const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await fileBytes(sdk,client,servers,pointer.target.slice(2))));
+ if(data?.version!==1||!Array.isArray(data.films))throw new Error('公开片库格式无效');
+ return data;
+}
+
+// Objects use a short-lived session; the durable catalog pointer is signed by the holder's wallet.
+export async function publishRelayCatalog({sdk,controller,catalog,onProgress}){
+ const bytes=new TextEncoder().encode(JSON.stringify(catalog));
+ if(bytes.length>MAX_CATALOG_BYTES)throw new Error('公开片库超过 8 MiB');
+ const identity=await controller.assert(),epoch=controller.epoch;
+ const guard=async()=>{await controller.assert();if(controller.epoch!==epoch)throw new Error('发布期间授权变化，请重新登录检查片库');};
+ const client=sdk.createStoreClient({mirrors:'auto'});
+ const discovery=await sdk.readDiscovery(controller.kernel,identity.resolved,identity.account);
+ if(discovery.status!=='ok'||JSON.stringify(discovery.primaryNames)!==JSON.stringify(identity.servers))throw new Error('节点配置已变化，请重新登录');
+ const options={account:identity.account,name:CATALOG_POINTER,holder:identity.address};
+ const before=await sdk.readPointer(client,discovery.serverNames,options);
+ if(before.errors?.length||before.rejected?.length||(!before.ok&&before.reason!=='not-found'))throw new Error('无法完整核验当前片库入口，未更新；请检查全部节点后重试');
+ if(before.ok)requirePointer(before);
+ const auth=sdk.sessionAuth(controller.session);
+ const store=sdk.createTapeStore({account:identity.account,servers:identity.servers,auth});
+ const uploaded=await store.upload(bytes,{name:'catalog.json',contentType:'application/json',signal:controller.abort.signal,onProgress});
+ await uploaded.settled;await guard();
+ const checks=await store.check(uploaded.manifest);
+ if(identity.servers.some(name=>!checks.servers[name]?.ok||checks.servers[name].missing>0))throw new Error('片库副本尚未完整，未更新入口；请检查节点后重试');
+ const verified=await fileBytes(sdk,client,identity.servers,uploaded.manifest);
+ if(verified.length!==bytes.length||verified.some((value,index)=>value!==bytes[index]))throw new Error('片库上传读回不符，未更新入口');
+ await guard();
+ const pointer=sdk.makePointer({...options,target:uploaded.manifest,previous:before.ok?before.pointer.version:0,now:Math.floor(Date.now()/1000)});
+ const signed=await sdk.signPointer(sdk.walletAuth(sdk.eip1193Wallet(controller.provider,identity.address),identity.account),pointer);
+ if(!sdk.verifyPointer(JSON.parse(signed.body),options).ok)throw new Error('片库入口钱包签名核验失败');
+ await guard();
+ // Check authorization before every node write, including after an account switch mid-request.
+ const stored=[],failed=[],newer=[];
+ for(const server of identity.servers){await guard();const result=await sdk.publishPointer(client,[server],auth,signed);stored.push(...result.stored);failed.push(...result.failed);newer.push(...result.newer);}
+ await guard();
+ const readback=await sdk.readPointer(client,discovery.serverNames,options);
+ await guard();
+ const actual=requirePointer(readback);
+ if(actual.target!==pointer.target||actual.version!==pointer.version)throw new Error('片库入口被其他更新替换，请刷新检查；部分节点可能已写入');
+ return {manifest:uploaded.manifest,version:pointer.version,stored,failed,newer,complete:stored.length===identity.servers.length&&!readback.errors?.length&&!readback.rejected?.length&&!readback.behind?.length};
+}

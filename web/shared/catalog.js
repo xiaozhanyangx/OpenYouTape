@@ -15,7 +15,14 @@ export const KEY='oyt-catalog-v1';
 export const sampleVideo='https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
 export const types=['纪录片','短片','自然','旅行','独立电影'];
 let publicFilms=[];
-if(globalThis.__OYT_PUBLIC__){try{const response=await fetch('./catalog.json',{cache:'no-store'});if(!response.ok)throw new Error('片库不可用');const data=await response.json();publicFilms=validateCatalog(data.films).filter(f=>f.status==='published');}catch(e){document.querySelector('#app').textContent='公开片库加载失败，请刷新重试。';throw e;}}
+if(globalThis.__OYT_PUBLIC__){
+ const response=await fetch('./site-config.json',{cache:'no-store'});
+ if(!response.ok)throw new Error('无法读取网站入口配置');
+ const {loadRelayCatalog}=await import('./catalog-relay.js');
+ const sdk=await import('./sdk.bundle.js');
+ const data=await loadRelayCatalog({sdk,config:await response.json()});
+ publicFilms=validateCatalog(data.films).filter(f=>f.status==='published');
+}
 export function publicCatalog(films){return {version:1,films:validateCatalog(films).filter(f=>f.status==='published').map(({updatedAt,...f})=>f)};}
 export function validateCatalog(input){
  if(!Array.isArray(input)||input.length>500)throw new Error('片库必须是最多 500 部影片的数组');
