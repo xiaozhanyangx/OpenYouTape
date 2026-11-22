@@ -40,15 +40,29 @@ try{
  const downloadPromise=page.waitForEvent('download');await page.locator('[data-action="export"]').click();const download=await downloadPromise;assert.equal(download.suggestedFilename(),'youtape-catalog.json');
  await page.locator('#import-file').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('[{"id":"bad"}]')});
  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('导入失败'));
- const importFilm={id:'imported',title:'导入影片',type:'实验分类',year:2025,length:15,status:'published',featured:true};
+ const importFilm={id:'imported',title:'导入影片',type:'实验分类',year:2027,length:15,status:'published',featured:true};
  await page.locator('#import-file').setInputFiles({name:'catalog.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,films:[importFilm]}))});
  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('已合并'));
  await page.goto('http://127.0.0.1:5173/admin.html#categories');
  const category=page.locator('.category-card').filter({has:page.getByRole('heading',{name:'实验分类',exact:true})});
  await category.locator('input').fill('新分类');await category.locator('button').click();
  assert.equal(await page.getByRole('heading',{name:'新分类',exact:true}).count(),1);
+ await page.goto('http://127.0.0.1:5173/admin.html#films');
+ assert.deepEqual(await page.locator('#admin-year option').allTextContents(),['全部年份','2027 年','2025 年','2024 年']);
+ await page.getByLabel('分类',{exact:true}).selectOption('纪录片');assert.equal(await page.locator('tbody tr').count(),2);
+ await page.getByLabel('年份',{exact:true}).selectOption('2024');assert.equal(await page.locator('tbody tr').count(),0);await page.getByText('暂无符合条件的影片',{exact:true}).waitFor();
+ await page.getByLabel('分类',{exact:true}).selectOption('短片');assert.equal(await page.locator('tbody tr').count(),1);
+ await page.getByRole('searchbox',{name:'搜索影片',exact:true}).fill('周祈');assert.equal(await page.locator('tbody tr').count(),1);
+ await page.locator('[data-status=draft]').click();assert.equal(await page.locator('tbody tr').count(),0);assert.equal(await page.locator('#admin-category').inputValue(),'短片');assert.equal(await page.locator('#admin-year').inputValue(),'2024');
+ await page.getByRole('button',{name:'清除筛选',exact:true}).click();assert.equal(await page.locator('tbody tr').count(),9);assert.equal(await page.locator('#admin-search').inputValue(),'');assert.equal(await page.locator('#admin-category').inputValue(),'');assert.equal(await page.locator('#admin-year').inputValue(),'');
+ await page.getByLabel('分类',{exact:true}).selectOption('新分类');await page.getByLabel('年份',{exact:true}).selectOption('2027');assert.equal(await page.locator('tbody tr').count(),1);
+ await page.locator('[data-edit=imported]').click();await page.locator('[name=year]').fill('2023');await page.locator('#film-form button[type=submit]').click();
+ assert.equal(await page.locator('#admin-category').inputValue(),'新分类');assert.equal(await page.locator('#admin-year').inputValue(),'','Removed year selection is cleared after editing');assert.equal(await page.locator('tbody tr').count(),1);
+ await page.getByLabel('年份',{exact:true}).selectOption('2023');assert.equal(await page.locator('tbody tr').count(),1);
+ await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile filters fit');await page.screenshot({path:'screenshots/admin-filters-mobile.png',fullPage:true});
+ await page.setViewportSize({width:1440,height:1000});
  await page.goto('http://127.0.0.1:5173/#/library');
- assert.equal(await page.getByRole('button',{name:'新分类',exact:true}).count(),1);
+ assert.equal(await page.getByRole('button',{name:'新分类',exact:true}).count(),1);assert.equal(await page.getByRole('link',{name:'管理后台',exact:true}).count(),0);
  await page.goto('http://127.0.0.1:5173/admin.html#overview');
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:'screenshots/admin-mobile.png',fullPage:true});
@@ -56,5 +70,5 @@ try{
  await page.evaluate(()=>localStorage.setItem('oyt-catalog-v1','[]'));
  await page.goto('http://127.0.0.1:5173/#/');
  assert.match(await page.locator('main').textContent(),/暂无上架影片/);
- assert.deepEqual(errors,[]);console.log('PASS: admin create/edit/delete, publish/offline visibility, persistence, escaped frontend content, export, invalid import, responsive layout.');
+ assert.deepEqual(errors,[]);console.log('PASS: admin create/edit/delete, publish/offline visibility, persistence, escaped frontend content, export, invalid import, combined category/year/search/status filters, dynamic options, reset and responsive layout.');
 }finally{await browser.close();}

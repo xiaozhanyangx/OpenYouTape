@@ -16,6 +16,6 @@ await build({...common,entryPoints:['apps/deweb/public-entry.js'],outfile:'dist/
 await copyFile('apps/admin/index.html','dist/admin/admin.html');await copyFile('apps/admin/admin.css','dist/admin/admin.css');
 await copyFile('apps/deweb/index.html','dist/admin/index.html');
 await copyFile('apps/deweb/style.css','dist/admin/style.css');
-let html=await readFile('apps/deweb/index.html','utf8');html=html.replace('<a class="open-label" href="admin.html">管理后台</a>','').replace('当前为 Mock 界面原型','公开影片目录');
+let html=await readFile('apps/deweb/index.html','utf8');html=html.replace('当前为 Mock 界面原型','公开影片目录');
 await writeFile('dist/deweb/index.html',html);await copyFile('apps/deweb/style.css','dist/deweb/style.css');await copyFile('dist/admin/sdk.bundle.js','dist/deweb/sdk.bundle.js');await rm('dist/deweb/catalog.json',{force:true});await writeFile('dist/deweb/site-config.json',JSON.stringify(config,null,2));
 console.log(`Built dist/admin and dist/deweb. Catalog pointer: ${config.circuit||'(configure in admin)'} / catalog.`);
