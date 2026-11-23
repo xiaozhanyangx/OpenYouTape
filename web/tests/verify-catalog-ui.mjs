@@ -8,7 +8,7 @@ const films=[{id:'visible',title:'签名更新的影片',type:'短片',year:2026
 const mock=`
 const owner='${owner}',servers=['a.example.com:443'];
 export const createKernel=()=>({resolve:async()=>({status:'ok',holder:owner,container:'0xcontainer'}),manifest:async()=>({registry:'0xregistry',paths:[]})});
-export const normalizeCircuitInput=s=>s.endsWith('.tape')?s:s+'.tape';
+export const findCircuits=async()=>[{name:'1.2.0.tape'},{name:'123.2.0.tape'}];export const normalizeCircuitInput=s=>s.endsWith('.tape')?s:s+'.tape';
 export const readDiscovery=async()=>({status:'ok',primaryNames:servers,serverNames:servers});
 export const eip1193Wallet=()=>({});
 export const authorizeSession=async()=>({privateKey:new Uint8Array([9]),delegation:{},expires:Date.now()/1000+3600});
@@ -32,7 +32,7 @@ try{
  await page.addInitScript(({owner,films})=>{if(!localStorage.getItem('oyt-catalog-v1'))localStorage.setItem('oyt-catalog-v1',JSON.stringify(films));window.ethereum={on(){},removeListener(){},request:async({method})=>{if(method==='eth_chainId')return '0xc4';if(method==='eth_accounts'||method==='eth_requestAccounts')return [owner];throw new Error('Unexpected wallet request: '+method);}};},{owner,films});
  await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:mock}));
  await page.goto('http://127.0.0.1:5173/admin.html#publish',{waitUntil:'domcontentloaded'});
- await page.locator('#circuit-input').fill('123.2.0');await page.locator('[data-integrate=connect]').click();await page.locator('.access-wall').waitFor({state:'hidden'});
+ await page.locator('[data-integrate=connect]').click();await page.locator('#circuit-input').selectOption('123.2.0.tape');await page.getByRole('button',{name:'验证所选电路并授权',exact:true}).click();await page.locator('.access-wall').waitFor({state:'hidden'});
  await page.locator('[data-integrate=catalog]').click();await page.waitForFunction(()=>document.querySelector('#integration-status').textContent.includes('片库更新完成'));
  const uploaded=await page.evaluate(()=>localStorage.getItem('test-catalog-bytes'));assert.ok(!uploaded.includes('PRIVATE_DRAFT_MARKER'));assert.equal(JSON.parse(uploaded).films.length,1);
  await page.locator('[data-integrate=plan]').click();await page.waitForFunction(()=>document.querySelector('#integration-status').textContent.includes('计划已生成'));

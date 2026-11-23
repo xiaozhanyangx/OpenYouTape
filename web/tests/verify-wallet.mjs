@@ -10,3 +10,13 @@ address=owner;await c.connect('1.2.0');c.session.expires=0;await assert.rejects(
 const originalSigner=sdk.delegationSigner;sdk.delegationSigner=()=>other;await assert.rejects(()=>c.connect('1.2.0'),/签名校验失败/);assert.equal(c.session,null);sdk.delegationSigner=originalSigner;
 const originalAuthorize=sdk.authorizeSession;sdk.authorizeSession=async()=>{throw Object.assign(new Error('用户取消'),{code:4001});};await assert.rejects(()=>c.connect('1.2.0'),/用户取消/);assert.equal(c.identity,null);sdk.authorizeSession=originalAuthorize;
 console.log('PASS: owner gate, signature verification, account switch, owner transfer, expiration, and per-transaction recheck.');
+
+const originalKernel=sdk.createKernel;
+sdk.createKernel=()=>({resolve:async name=>({status:'ok',holder:name==='2.2.0.tape'?other:owner,container:other})});
+sdk.findCircuits=async(kernel,who,options)=>{assert.equal(who,owner);assert.deepEqual(options.chainIds,[196]);return [{name:'1.2.0.tape'},{name:'2.2.0.tape'},{name:'1.3.0.tape'}];};
+const picker=new WalletController({sdk,provider}),beforeSigned=signed;
+const listed=await picker.discover(['1.2.0.tape',null]);assert.deepEqual(listed.circuits,['1.2.0.tape']);assert.equal(signed,beforeSigned,'Discovery does not request session signatures');
+sdk.findCircuits=async()=>{events.accountsChanged();return [{name:'1.2.0.tape'}];};await assert.rejects(()=>picker.discover(),/查询期间/);
+sdk.findCircuits=async(kernel,who,options)=>{options.onScan({failed:true});return [];};assert.equal((await picker.discover()).scan.failed,true);
+sdk.createKernel=originalKernel;
+console.log('PASS: X Layer-only circuit discovery, owner verification, no signing during listing, account change and RPC failure reporting.');

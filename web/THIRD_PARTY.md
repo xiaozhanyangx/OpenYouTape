@@ -11,3 +11,5 @@ OpenYouTape's original code is MIT licensed. Dependencies and media retain their
 - Font: Noto Sans SC via Google Fonts, subject to the font's own license.
 
 No rights to arbitrary film content are granted by the source code license.
+
+Circuit discovery: `vendor/mycircuits.js` adapts the TapeRelay console helper (https://taperelay.com/entry/TapeRelay/entry/console/mycircuits.mjs), Copyright 2026 TapeOutProtocol, MIT; see `vendor/LICENSE-TapeRelay`.
