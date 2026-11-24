@@ -9,7 +9,7 @@
     "predev": "npm run build",
     "build": "node scripts/build.mjs",
     "check": "node scripts/check.mjs",
-    "verify": "node tests/verify-login.mjs && node tests/verify-theme.mjs && node tests/verify-wallet.mjs && node tests/verify-catalog.mjs && node tests/verify-catalog-ui.mjs && node tests/verify-posters.mjs && node tests/verify-media.mjs && node tests/verify.mjs && node tests/verify-admin.mjs && node tests/verify-release.mjs && node tests/verify-build.mjs"
+    "verify": "node tests/verify-login.mjs && node tests/verify-manual-login.mjs && node tests/verify-theme.mjs && node tests/verify-wallet.mjs && node tests/verify-catalog.mjs && node tests/verify-catalog-ui.mjs && node tests/verify-posters.mjs && node tests/verify-media.mjs && node tests/verify.mjs && node tests/verify-admin.mjs && node tests/verify-release.mjs && node tests/verify-build.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

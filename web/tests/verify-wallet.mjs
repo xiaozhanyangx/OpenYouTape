@@ -49,3 +49,8 @@ const disconnected=new WalletController({sdk:fastSdk,provider:disconnectedProvid
 console.log('PASS: provider disconnect cancels a pending wallet prompt.');
 let finishWallet;const delayedProvider={on(){},request:async()=>new Promise(resolve=>finishWallet=resolve)};const delayedLogin=new WalletController({sdk:fastSdk,provider:delayedProvider});const delayed=delayedLogin.connect('1.2.0');delayedLogin.lock(false,new Error('取消登录'));await assert.rejects(()=>delayed,/取消登录/);finishWallet([owner]);await new Promise(resolve=>setTimeout(resolve,5));assert.equal(delayedLogin.identity,null);
 console.log('PASS: cancelled wallet approval cannot resume authorization later.');
+const {circuitOfResolved}=await import('@taperelay/client');
+const manualSdk={...fastSdk,circuitOfResolved,createKernel:()=>({resolve:async()=>({status:'ok',chainId:196,cpu:265,tokenId:7n,holder:owner,container:other})}),findCircuits:async()=>{throw new Error('Direct login must not scan');}};
+const manual=new WalletController({sdk:manualSdk,provider});assert.equal((await manual.connect(other)).account,'7.2.265.tape');await assert.rejects(()=>manual.connect('0x123'),/请输入/);
+const badContainer=new WalletController({sdk:{...manualSdk,createKernel:()=>({resolve:async()=>({status:'ok',chainId:8453,cpu:265,tokenId:7n,holder:owner,container:other})})},provider});await assert.rejects(()=>badContainer.connect(other),/不是有效/);
+console.log('PASS: direct container login canonicalizes identity, rejects malformed addresses and other chains without scanning.');
