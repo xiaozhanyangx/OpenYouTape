@@ -54,3 +54,5 @@ const manualSdk={...fastSdk,circuitOfResolved,createKernel:()=>({resolve:async()
 const manual=new WalletController({sdk:manualSdk,provider});assert.equal((await manual.connect(other)).account,'7.2.265.tape');await assert.rejects(()=>manual.connect('0x123'),/请输入/);
 const badContainer=new WalletController({sdk:{...manualSdk,createKernel:()=>({resolve:async()=>({status:'ok',chainId:8453,cpu:265,tokenId:7n,holder:owner,container:other})})},provider});await assert.rejects(()=>badContainer.connect(other),/不是有效/);
 console.log('PASS: direct container login canonicalizes identity, rejects malformed addresses and other chains without scanning.');
+
+const attachOnly=new WalletController({sdk:{...fastSdk,createKernel:()=>({resolve:async()=>{throw new Error('No lookup before choosing a method');}}),findCircuits:async()=>{throw new Error('No scan during wallet connection');}},provider});assert.equal((await attachOnly.discover([],{connectOnly:true})).address,owner);console.log('PASS: first-step wallet connection does not resolve or scan circuits.');
