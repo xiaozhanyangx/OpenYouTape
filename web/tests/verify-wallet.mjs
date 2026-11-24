@@ -56,3 +56,10 @@ const badContainer=new WalletController({sdk:{...manualSdk,createKernel:()=>({re
 console.log('PASS: direct container login canonicalizes identity, rejects malformed addresses and other chains without scanning.');
 
 const attachOnly=new WalletController({sdk:{...fastSdk,createKernel:()=>({resolve:async()=>{throw new Error('No lookup before choosing a method');}}),findCircuits:async()=>{throw new Error('No scan during wallet connection');}},provider});assert.equal((await attachOnly.discover([],{connectOnly:true})).address,owner);console.log('PASS: first-step wallet connection does not resolve or scan circuits.');
+const unpaidState={status:'unpaid',opened:true,chainId:196,holder:owner,container:other};
+const unpaidSdk={...fastSdk,createKernel:()=>({resolve:async()=>({...unpaidState})})};const unpaidManager=new WalletController({sdk:unpaidSdk,provider});const beforeUnpaid=signed;
+await unpaidManager.connect('1405.2.265');await unpaidManager.assert();assert.equal(signed,beforeUnpaid+1,'Unpaid website status does not block holder authentication');
+unpaidState.holder=other;await assert.rejects(()=>unpaidManager.assert(),/变化/);unpaidState.holder=owner;
+for(const state of ['not-opened','store-changed','blocked','no-such-token']){unpaidState.status=state;await assert.rejects(()=>unpaidManager.connect('1405.2.265'),state==='not-opened'?/尚未开通/:/链上状态/);}
+assert.equal(signed,beforeUnpaid+1,'Invalid containers/stores never request authorization');
+console.log('PASS: unpaid holder login and ongoing authorization, ownership change rejection and distinct blocked/unopened/invalid status errors.');
