@@ -20,3 +20,32 @@ sdk.findCircuits=async()=>{events.accountsChanged();return [{name:'1.2.0.tape'}]
 sdk.findCircuits=async(kernel,who,options)=>{options.onScan({failed:true});return [];};assert.equal((await picker.discover()).scan.failed,true);
 sdk.createKernel=originalKernel;
 console.log('PASS: X Layer-only circuit discovery, owner verification, no signing during listing, account change and RPC failure reporting.');
+
+// Initialization is a reset, not a user-visible session lock.
+let locks=0,scans=0;const progress=[];
+const fastSdk={...sdk,createKernel:()=>({resolve:async()=>({status:'ok',holder:owner,container:other})}),findCircuits:async()=>{scans++;return [];}};
+const fast=new WalletController({sdk:fastSdk,provider,onLock:()=>locks++});
+assert.deepEqual((await fast.discover(['1.2.0.tape'],{onProgress:value=>progress.push(value)})).circuits,['1.2.0.tape']);assert.equal(scans,0,'Verified recent circuits bypass log scan');assert.equal(locks,0,'Normal discovery must not show locked status');
+await fast.connect('1.2.0');assert.equal(locks,0,'Normal authorization must not show locked status');
+let finish;const hangingSdk={...fastSdk,findCircuits:async()=>new Promise(resolve=>finish=resolve)};
+const hanging=new WalletController({sdk:hangingSdk,provider});
+await assert.rejects(()=>hanging.discover([],{timeoutMs:30}),/超时/);finish([{name:'1.2.0.tape'}]);await new Promise(resolve=>setTimeout(resolve,5));assert.equal(hanging.identity,null,'Late scan results do not authorize a session');
+const retry=await hanging.discover(['1.2.0.tape']);assert.equal(retry.circuits.length,1,'Retry succeeds after timeout');
+const cancelled=hanging.discover([]);await new Promise(resolve=>setTimeout(resolve,5));hanging.lock(false,new Error('取消查询'));await assert.rejects(()=>cancelled,/取消查询/);finish([]);
+const listeners={};let walletChain='0x1';const eventful={on:(name,callback)=>listeners[name]=callback,request:async({method})=>{if(method==='eth_requestAccounts'){listeners.accountsChanged([owner]);return [owner];}if(method==='eth_chainId')return walletChain;if(method==='wallet_switchEthereumChain'){walletChain='0xc4';listeners.chainChanged(walletChain);return;}if(method==='eth_accounts')return [owner];throw new Error(method);}};
+const initialEvents=new WalletController({sdk:fastSdk,provider:eventful,onLock:()=>{throw new Error('Unexpected lock while connecting');}});assert.equal((await initialEvents.discover(['1.2.0.tape'])).circuits.length,1,'Wallet approval and expected chain switch events do not lock login');
+console.log('PASS: silent initialization, cached discovery, timeout, cancellation, stale-result rejection, retry and expected wallet events.');
+
+const {findCircuits}=await import('../vendor/mycircuits.js');
+const abortScan=new AbortController();let calls=0;
+const pendingScan=findCircuits({networks:[{chainId:196}],rpc:{forChain:()=>({pinBlock:()=>new Promise(()=>{}),many:async()=>{calls++;return [];}})}},owner,{signal:abortScan.signal});
+abortScan.abort(new Error('停止扫描'));await assert.rejects(()=>pendingScan,/停止扫描/);assert.equal(calls,0,'No log requests after cancelled block lookup');
+let scanReport;const boundedRpc={pinBlock:async()=> '0x2710',many:async reqs=>{calls++;return reqs.map(()=>({ok:true,logs:[]}));}};
+await findCircuits({networks:[{chainId:196}],rpc:{forChain:()=>boundedRpc}},owner,{maxScanMs:0,onScan:value=>scanReport=value});assert.equal(scanReport.partial,true);assert.equal(scanReport.blocks,300);
+console.log('PASS: vendor discovery abort propagation and bounded scan batches.');
+
+const disconnectHandlers={};const disconnectedProvider={on:(name,fn)=>disconnectHandlers[name]=fn,request:async()=>new Promise(()=>{})};
+const disconnected=new WalletController({sdk:fastSdk,provider:disconnectedProvider});const waiting=disconnected.discover();disconnectHandlers.disconnect();await assert.rejects(()=>waiting,/查询期间/);
+console.log('PASS: provider disconnect cancels a pending wallet prompt.');
+let finishWallet;const delayedProvider={on(){},request:async()=>new Promise(resolve=>finishWallet=resolve)};const delayedLogin=new WalletController({sdk:fastSdk,provider:delayedProvider});const delayed=delayedLogin.connect('1.2.0');delayedLogin.lock(false,new Error('取消登录'));await assert.rejects(()=>delayed,/取消登录/);finishWallet([owner]);await new Promise(resolve=>setTimeout(resolve,5));assert.equal(delayedLogin.identity,null);
+console.log('PASS: cancelled wallet approval cannot resume authorization later.');

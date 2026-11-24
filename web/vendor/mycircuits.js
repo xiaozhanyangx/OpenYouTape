@@ -1,3 +1,5 @@
+// OpenYouTape adaptations: cancellation, progress and bounded scan phase.
+import {abortable} from '../shared/abortable.js';
 // 控制台：「我的电路」下拉的候选（D-704：能公开读到的做成下拉，读不全的「下拉 + 也能手填」）。2026-11-08 由编写窗口编写。
 // 链上没有「按钱包列出电路」的查询（TapeKit 内核、TAPs 里都没有 tokenOfOwnerByIndex 之类），候选来自两处：
 // - 这台电脑上用过的：核对通过的电路名记在本机（只记名字，最多 RECENT_MAX 个，新的在前）；
@@ -56,18 +58,19 @@ const hexBlock = (n) => `0x${n.toString(16)}`;
  * 每条链查完报一次。返回 [{ name, chainId, unverified? }]（unverified：只有一家节点给出、或读链核对没读成，只作候选；别的都是现在的持有人还是 owner 的）；
  * 新的在前、去重，最多 MAX_FOUND 个。读不到的链跳过，不抛错。
  */
-export async function findCircuits(kernel, owner, { chainIds = null, segments = null, span = null, max = MAX_FOUND, known = {}, onScan = () => {}, sleepMs = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = {}) {
+export async function findCircuits(kernel, owner, { chainIds = null, segments = null, span = null, max = MAX_FOUND, known = {}, onScan = () => {}, signal, onProgress = () => {}, maxScanMs = 20000, sleepMs = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = {}) {
+  signal?.throwIfAborted();const wait=value=>abortable(value,signal);
   if (!ADDR.test(String(owner)) || !kernel?.rpc?.forChain) return [];
   const nets = (Array.isArray(kernel.networks) ? kernel.networks : []).filter((n) => !chainIds || chainIds.includes(n.chainId));
   const found = [];
   for (const net of nets) {
     if (found.length >= max) break;
     let rpc, pin, reported = false;
-    const report = (x) => { if (reported) return; reported = true; try { onScan(x); } catch { /* 报告出错不影响找 */ } };
+    const report = (x) => { if (reported) return; reported = true; try { onScan(x); } catch { if(signal?.aborted)throw signal.reason; /* 报告出错不影响找 */ } };
     try {
       rpc = kernel.rpc.forChain(net.chainId);
-      pin = await rpc.pinBlock();                                           // 几家节点都认的高度（往回 2 块），日志和调用都钉在它上面
-    } catch { report({ chainId: net.chainId, blocks: 0, seconds: null, complete: false, failed: true }); continue; }
+      pin = await wait(rpc.pinBlock());                                           // 几家节点都认的高度（往回 2 块），日志和调用都钉在它上面
+    } catch { if(signal?.aborted)throw signal.reason; report({ chainId: net.chainId, blocks: 0, seconds: null, complete: false, failed: true }); continue; }
     try {
       const latest = Number(word(pin));
       const plan = SCAN_BY_CHAIN[net.chainId] ?? {};
@@ -77,15 +80,16 @@ export async function findCircuits(kernel, owner, { chainIds = null, segments = 
       try {
         const seen = new Set();
         for (const u of rpc.urls ?? []) { const op = rpc.operatorOf?.(u) ?? u; if (seen.has(op)) continue; seen.add(op); singles.push(createRpc({ urls: [u], quorum: 1, maxBatch: BATCH })); }
-      } catch { singles.length = 0; }
+      } catch { if(signal?.aborted)throw signal.reason; singles.length = 0; }
       /** 一包请求：先按法定人数读（限流时退避重试），读不成再逐家只问一家；返回 { rs, single } 或 null */
       const read = async (reqs) => {
+        signal?.throwIfAborted();
         for (let a = 0; a < RETRIES; a++) {
-          try { const rs = await rpc.many(reqs); if (rs.every((r) => r?.ok)) return { rs, single: false }; } catch { /* 限流、节点不够 */ }
-          if (a < RETRIES - 1) await sleepMs(BACKOFF_MS * 2 ** a);
+          try { const rs = await wait(rpc.many(reqs)); if (rs.every((r) => r?.ok)) return { rs, single: false }; } catch { if(signal?.aborted)throw signal.reason; /* 限流、节点不够 */ }
+          if (a < RETRIES - 1) await wait(sleepMs(BACKOFF_MS * 2 ** a));
         }
         for (const one of singles) {
-          try { const rs = await one.many(reqs); if (rs.every((r) => r?.ok)) return { rs, single: true }; } catch { /* 换下一家 */ }
+          try { const rs = await wait(one.many(reqs)); if (rs.every((r) => r?.ok)) return { rs, single: true }; } catch { if(signal?.aborted)throw signal.reason; /* 换下一家 */ }
         }
         return null;
       };
@@ -93,9 +97,13 @@ export async function findCircuits(kernel, owner, { chainIds = null, segments = 
       const ranges = [];
       for (let k = 0, to = latest; k < count && to >= 0; k++, to -= width) { const from = Math.max(0, to - width + 1); ranges.push([from, to]); if (from === 0) break; }
       let oldest = null, stopped = false;
+      const scanStarted=Date.now();
       const hits = [];                                                      // { address, id, single }，从新往旧
       for (let i = 0; i < ranges.length; i += BATCH) {
-        if (i && plan.pause) await sleepMs(plan.pause);
+        signal?.throwIfAborted();
+        if(i&&Date.now()-scanStarted>=maxScanMs){stopped=true;break;}
+        onProgress({chainId:net.chainId,blocks:oldest===null?0:latest-oldest+1});
+        if (i && plan.pause) await wait(sleepMs(plan.pause));
         const part = ranges.slice(i, i + BATCH);
         // 不用 getLogs：它把「出错」和「没有」都给成空的。只按 topic 过滤：Transfer、收件人是这个钱包（不按处理器地址，工厂里有几百台）
         const got = await read(part.map(([from, to]) => ({ method: 'eth_getLogs', params: [{ topics: [TRANSFER_TOPIC, null, topicOf(owner)], fromBlock: hexBlock(from), toBlock: hexBlock(to) }] })));
@@ -119,24 +127,24 @@ export async function findCircuits(kernel, owner, { chainIds = null, segments = 
         const [a, b] = got?.rs ?? [];
         const t0 = Number(word(a?.raw?.timestamp ?? '0x0')), t1 = Number(word(b?.raw?.timestamp ?? '0x0'));
         if (a?.ok && b?.ok && t1 >= t0 && t0 > 0) seconds = t1 - t0;
-      } catch { seconds = null; }
+      } catch { if(signal?.aborted)throw signal.reason; seconds = null; }
       report({ chainId: net.chainId, blocks: latest - oldest + 1, seconds, complete: oldest === 0, failed: false, partial: stopped });
       if (!hits.length) continue;
       // 哪些合约是处理器、编号多少：工厂的 isCPU 一次问完；编号先照 known 核对 cpuAt，再用内核的 cpuIndexOf，没有就按序扫
       const addrs = [...new Set(hits.map((h) => h.address))].filter((x) => ADDR.test(x));
       const cpuOf = new Map();
       const isCpu = await read(addrs.map((x) => ({ method: 'eth_call', params: [{ to: net.factory, data: encodeCall(SEL.isCPU, ['address'], [x]) }, pin] })));
-      const cpus = addrs.filter((x, k) => { try { return isCpu && decodeResult(['bool'], isCpu.rs[k].value)[0] === true; } catch { return false; } });
+      const cpus = addrs.filter((x, k) => { try { return isCpu && decodeResult(['bool'], isCpu.rs[k].value)[0] === true; } catch { if(signal?.aborted)throw signal.reason; return false; } });
       const knownHere = (known?.[net.chainId] ?? []).filter((k) => cpus.includes(String(k.cpu).toLowerCase()) && Number.isSafeInteger(Number(k.index)));
       if (knownHere.length) {
         const at = await read(knownHere.map((k) => ({ method: 'eth_call', params: [{ to: net.factory, data: encodeCall(SEL.cpuAt, ['uint256'], [BigInt(k.index)]) }, pin] })));
-        knownHere.forEach((k, i) => { try { if (at && String(decodeResult(['address'], at.rs[i].value)[0]).toLowerCase() === String(k.cpu).toLowerCase()) cpuOf.set(String(k.cpu).toLowerCase(), Number(k.index)); } catch { /* 对不上：下面再查 */ } });
+        knownHere.forEach((k, i) => { try { if (at && String(decodeResult(['address'], at.rs[i].value)[0]).toLowerCase() === String(k.cpu).toLowerCase()) cpuOf.set(String(k.cpu).toLowerCase(), Number(k.index)); } catch { if(signal?.aborted)throw signal.reason; /* 对不上：下面再查 */ } });
       }
       let table = null;                                                     // 按序扫工厂得到的 { 地址: 编号 }（只在真要用时扫一次）
       for (const c of cpus) {
         if (cpuOf.has(c)) continue;
         if (typeof kernel.cpuIndexOf === 'function') {
-          try { const i = await kernel.cpuIndexOf(c, pin, { chainId: net.chainId }); if (i !== null && i !== undefined) { cpuOf.set(c, Number(i)); continue; } } catch { /* 下面按序扫 */ }
+          try { const i = await wait(kernel.cpuIndexOf(c, pin, { chainId: net.chainId })); if (i !== null && i !== undefined) { cpuOf.set(c, Number(i)); continue; } } catch { if(signal?.aborted)throw signal.reason; /* 下面按序扫 */ }
         }
         if (!table) {
           table = new Map();
@@ -147,9 +155,9 @@ export async function findCircuits(kernel, owner, { chainIds = null, segments = 
               const idx = Array.from({ length: Math.min(CPU_SCAN, s + 1) }, (_, k) => s - k);
               const rs = await read(idx.map((i) => ({ method: 'eth_call', params: [{ to: net.factory, data: encodeCall(SEL.cpuAt, ['uint256'], [BigInt(i)]) }, pin] })));
               if (!rs) break;
-              idx.forEach((i, k) => { try { table.set(String(decodeResult(['address'], rs.rs[k].value)[0]).toLowerCase(), i); } catch { /* 跳过 */ } });
+              idx.forEach((i, k) => { try { table.set(String(decodeResult(['address'], rs.rs[k].value)[0]).toLowerCase(), i); } catch { if(signal?.aborted)throw signal.reason; /* 跳过 */ } });
             }
-          } catch { /* 扫不成：这几台的电路找不到 */ }
+          } catch { if(signal?.aborted)throw signal.reason; /* 扫不成：这几台的电路找不到 */ }
         }
         if (table.has(c)) cpuOf.set(c, table.get(c));
       }
@@ -157,14 +165,14 @@ export async function findCircuits(kernel, owner, { chainIds = null, segments = 
         if (found.length >= max) break;
         if (!cpuOf.has(h.address)) continue;
         let name;
-        try { name = circuitName({ chainId: net.chainId, processor: cpuOf.get(h.address), id: h.id }); } catch { continue; }
+        try { name = circuitName({ chainId: net.chainId, processor: cpuOf.get(h.address), id: h.id }); } catch { if(signal?.aborted)throw signal.reason; continue; }
         if (found.some((f) => f.name === name)) continue;
         try {
-          const res = await kernel.resolve(name, { chainId: net.chainId });
+          const res = await wait(kernel.resolve(name, { chainId: net.chainId }));
           if (res?.holder && String(res.holder).toLowerCase() === String(owner).toLowerCase()) found.push({ name, chainId: net.chainId, ...(h.single ? { unverified: true } : {}) });
-        } catch { found.push({ name, chainId: net.chainId, unverified: true }); }   // 读链核对没读成：只作候选，选中后照旧核对
+        } catch { if(signal?.aborted)throw signal.reason; found.push({ name, chainId: net.chainId, unverified: true }); }   // 读链核对没读成：只作候选，选中后照旧核对
       }
-    } catch { report({ chainId: net.chainId, blocks: 0, seconds: null, complete: false, failed: true }); }
+    } catch { if(signal?.aborted)throw signal.reason; report({ chainId: net.chainId, blocks: 0, seconds: null, complete: false, failed: true }); }
   }
   return found;
 }
