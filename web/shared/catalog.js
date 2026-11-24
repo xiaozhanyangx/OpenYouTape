@@ -31,8 +31,13 @@ export function validateCatalog(input){
   if(!f||typeof f!=='object'||!/^[-a-z0-9]{1,64}$/.test(f.id)||ids.has(f.id))throw new Error('影片编号必须唯一，且只含小写字母、数字及连字符');
   ids.add(f.id);
   const out={id:f.id};
-  for(const key of ['title','en','type','director','tag','desc']){out[key]=String(f[key]??'').trim();if(out[key].length>(key==='desc'?3000:150))throw new Error('影片文本过长');}
-  if(!out.title||!out.type)throw new Error('请填写片名和分类');
+  for(const key of ['title','en','director','tag','desc']){out[key]=String(f[key]??'').trim();if(out[key].length>(key==='desc'?3000:150))throw new Error('影片文本过长');}
+  const list=[];for(const item of Array.isArray(f.types)?f.types:[f.type]){const name=String(item??'').trim();if(name&&!list.includes(name))list.push(name);}
+  if(!list.length)throw new Error('请至少填写一个分类');
+  if(list.length>8)throw new Error('每部影片最多 8 个分类');
+  if(list.some(name=>name.length>150))throw new Error('影片文本过长');
+  out.types=list;out.type=list[0];                                      // type 保留首个分类，兼容旧数据与公开接口
+  if(!out.title)throw new Error('请填写片名');
   out.year=Number(f.year);out.length=Number(f.length);
   if(!Number.isInteger(out.year)||out.year<1888||out.year>2100||!Number.isFinite(out.length)||out.length<=0||out.length>2000)throw new Error('请检查年份与时长');
   for(const key of ['image','video']){const value=String(f[key]??'').trim();if(value.length>2000)throw new Error('资源链接过长');if(value){let u;try{u=new URL(value);}catch{throw new Error('请填写完整 HTTPS 资源链接');}if(u.protocol!=='https:'||u.username||u.password)throw new Error('资源仅支持无凭据的 HTTPS 地址');}out[key]=value;}

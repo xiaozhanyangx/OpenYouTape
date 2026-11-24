@@ -8,3 +8,5 @@ web/screenshots/
 web/dist/
 web/backups/
 web/.cache/
+
+.trae-html-share-packages/
