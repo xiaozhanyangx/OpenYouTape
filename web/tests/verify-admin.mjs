@@ -60,6 +60,18 @@ try{
  assert.equal(await page.locator('#admin-category').inputValue(),'新分类');assert.equal(await page.locator('#admin-year').inputValue(),'','Removed year selection is cleared after editing');assert.equal(await page.locator('tbody tr').count(),1);
  await page.getByLabel('年份',{exact:true}).selectOption('2023');assert.equal(await page.locator('tbody tr').count(),1);
  await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile filters fit');await page.screenshot({path:'screenshots/admin-filters-mobile.png',fullPage:true});
+ await page.locator('[data-edit=imported]').click();await page.waitForURL(/#films\/edit\/imported$/);
+ assert.equal(await page.locator('main #editor').evaluate(element=>element.tagName),'SECTION');
+ await page.locator('[name=title]').fill('未保存的片名');
+ await page.locator('[data-editor-tab=video]').click();await page.waitForURL(/#films\/edit\/imported\/video$/);
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile video editor fits');
+ await page.locator('[data-editor-tab=info]').click();assert.equal(await page.locator('[name=title]').inputValue(),'未保存的片名');
+ await page.getByRole('button',{name:'返回列表'}).click();await page.waitForURL(/#films$/);
+ assert.equal(await page.locator('#admin-year').inputValue(),'2023');
+ await page.goto('http://127.0.0.1:5173/admin.html#films/edit/imported/poster');
+ await page.locator('#editor-poster-pane').waitFor({state:'visible'});
+ await page.reload();if(await page.locator('[data-integrate=offline]').isVisible())await page.locator('[data-integrate=offline]').click();
+ await page.locator('#editor-poster-pane').waitFor({state:'visible'});
  await page.setViewportSize({width:1440,height:1000});
  await page.goto('http://127.0.0.1:5173/#/library');
  assert.equal(await page.getByRole('button',{name:'新分类',exact:true}).count(),1);assert.equal(await page.getByRole('link',{name:'管理后台',exact:true}).count(),0);

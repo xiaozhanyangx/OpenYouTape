@@ -4,7 +4,7 @@ import {subtitleText,sourcesOf} from '../shared/media.js';
 import {validateCatalog,publicCatalog} from '../shared/catalog.js';
 import {uploadAsset} from '../shared/upload-asset.js';
 import {removeAsset,checkAssets} from '../apps/admin/resources.js';
-import {openRelayVideo} from '../shared/relay-read.js';
+import {openRelayVideo,relayObjectFetch} from '../shared/relay-read.js';
 import {planPublicFile,readObject,readFile,parseManifest} from '@taperelay/client';
 import {createStoreClient} from '@tapestore/client';
 const ref={manifest:'b'.repeat(64),account:'1.2.0.tape',servers:['relay1.taperelay.com:443']};
@@ -35,7 +35,22 @@ const relaySdk={readObject,readFile,parseManifest,createStoreClient:options=>cre
 const reader=await openRelayVideo(relaySdk,{manifest:plan.manifestObject.sha256,servers:['relay1.taperelay.com:4246','relay4.taperelay.com:4246','relay5.taperelay.com:4246']});
 assert.deepEqual(await reader.read(0,16),bytes.slice(0,16),'Playable bytes survive missing replica and alternate port failover');
 assert.equal(requests.filter(url=>url.startsWith('relay4.taperelay.com:4246/v1/objects/')).length,1,'Successful fallback port is reused for data');
+const objectReadsBeforeProbe=requests.filter(url=>url.includes('/v1/objects/')).length;
+assert.deepEqual(await reader.read(8,16),bytes.slice(8,16));
+assert.equal(requests.filter(url=>url.includes('/v1/objects/')).length,objectReadsBeforeProbe,'Repeated probes reuse verified blocks and indexes');
 await assert.rejects(()=>reader.read(chunkSize,bytes.length),/hash-mismatch/,'Neither alternate ports nor replica fallback accept corrupt bytes');
+const progress=[];
+const timedRead=relayObjectFetch(async (url,{signal})=>new Response(new ReadableStream({
+ async pull(stream){
+  await new Promise(resolve=>setTimeout(resolve,60));
+  signal.throwIfAborted();
+  stream.enqueue(new Uint8Array(128*1024));
+  if(progress.length>=2)stream.close();
+ },
+}),{headers:{'content-length':String(384*1024)}}),{idleMs:140,onProgress:state=>progress.push(state.received)});
+const slow=await timedRead('https://relay4.taperelay.com/v1/objects/'+plan.chunkHashes[0],{method:'GET'});
+assert.equal((await slow.arrayBuffer()).byteLength,384*1024,'A progressing read may take longer than its idle deadline');
+assert.deepEqual(progress,[131072,262144,393216]);
 const failedRepair=await checkAssets({sdk:{...relaySdk,sessionAuth:()=>({}),createTapeStore:({client})=>({
  check:async()=>({objects:3,servers:{'relay1.taperelay.com:443':{ok:false,missing:1}}}),
  repair:async()=>{assert.deepEqual(await client.getObject('relay4.taperelay.com:4246',plan.manifestObject.sha256),plan.manifestObject.bytes);return {'relay1.taperelay.com:443':{repaired:0,failed:[plan.chunkHashes[0]],code:'quota-exceeded'}};},
