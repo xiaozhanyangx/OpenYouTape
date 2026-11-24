@@ -4,13 +4,43 @@ import {subtitleText,sourcesOf} from '../shared/media.js';
 import {validateCatalog,publicCatalog} from '../shared/catalog.js';
 import {uploadAsset} from '../shared/upload-asset.js';
 import {removeAsset,checkAssets} from '../apps/admin/resources.js';
+import {openRelayVideo} from '../shared/relay-read.js';
+import {planPublicFile,readObject,readFile,parseManifest} from '@taperelay/client';
+import {createStoreClient} from '@tapestore/client';
 const ref={manifest:'b'.repeat(64),account:'1.2.0.tape',servers:['relay1.taperelay.com:443']};
 const srt='1\n00:00:00,000 --> 00:00:05,000\n你好 OpenYouTape\n';const vtt=subtitleText(srt);assert.match(vtt,/^WEBVTT/);assert.match(vtt,/00:00:05\.000/);assert.throws(()=>subtitleText('not subtitles'));
 const film={id:'media-test',title:'多清晰度测试',type:'短片',year:2026,length:1,status:'published',video:'https://media.test/original.mp4',sources:[{id:'720p',label:'720p',video:'https://media.test/720.mp4'}],subtitles:[{lang:'zh-CN',label:'简体中文',relay:ref}]};
 assert.equal(sourcesOf(film).length,2);assert.deepEqual(publicCatalog([film]).films[0].subtitles,film.subtitles);assert.throws(()=>validateCatalog([{...film,sources:[...film.sources,...film.sources]}]));assert.equal(removeAsset(film,'source:720p').sources.length,0);assert.equal(removeAsset(film,'subtitle:zh-CN').subtitles.length,0);
-let uploaded;const controller={epoch:1,session:{},abort:new AbortController(),assert:async()=>ref};const sdk={sessionAuth:()=>({}),createTapeStore:()=>({upload:async(file,options)=>{uploaded={name:file.name,text:await file.text(),options};return {manifest:ref.manifest,settled:Promise.resolve()};},check:async()=>({objects:1,servers:{'relay1.taperelay.com:443':{ok:true,missing:0}}})})};
+let uploaded;const controller={epoch:1,session:{},abort:new AbortController(),assert:async()=>ref};const sdk={createStoreClient:()=>({}),sessionAuth:()=>({}),createTapeStore:()=>({upload:async(file,options)=>{uploaded={name:file.name,text:await file.text(),options};return {manifest:ref.manifest,settled:Promise.resolve()};},check:async()=>({objects:1,servers:{'relay1.taperelay.com:443':{ok:true,missing:0}}})})};
 await uploadAsset({sdk,controller,file:new File([srt],'zh.srt'),kind:'subtitle'});assert.equal(uploaded.name,'zh.vtt');assert.equal(uploaded.options.contentType,'text/vtt');assert.match(uploaded.text,/WEBVTT/);const replicas=await checkAssets({sdk,controller,film});assert.match(replicas.report,/简体中文/);assert.deepEqual(replicas.servers,ref.servers);
 const incomplete=await checkAssets({sdk:{...sdk,createTapeStore:()=>({check:async()=>({objects:1,servers:{'relay1.taperelay.com:443':{ok:false,missing:1}}}),repair:async()=>({})})},controller,film});assert.equal(incomplete.servers,null,'Incomplete repairs must not replace known resource server lists');
+const bytes=new Uint8Array(1024*1024+16);bytes[0]=1;bytes[bytes.length-1]=2;
+const plan=await planPublicFile(bytes,{name:'fallback.mp4',contentType:'video/mp4',withManifest:true});
+const objects=new Map([...plan.indexObjects,plan.manifestObject].map(o=>[o.sha256,o.bytes]));
+const chunkSize=plan.manifest.chunkSize;
+for(const [i,hash] of plan.chunkHashes.entries())objects.set(hash,bytes.slice(i*chunkSize,(i+1)*chunkSize));
+const requests=[];
+const relaySdk={readObject,readFile,parseManifest,createStoreClient:options=>createStoreClient({...options,fetch:async input=>{
+ const url=new URL(input);const hash=url.pathname.split('/').at(-1);requests.push(url.host+url.pathname);
+ if(url.hostname==='relay1.taperelay.com')return new Response('{"error":"not-found"}',{status:404,headers:{'Content-Type':'application/json'}});
+ if(url.port==='4246')throw new TypeError('Simulated network failure');
+ if(url.pathname==='/v1/info')return Response.json({});
+ if(url.hostname==='relay4.taperelay.com'&&hash===plan.chunkHashes.at(-1))return new Response('{"error":"not-found"}',{status:404,headers:{'Content-Type':'application/json'}});
+ if(url.hostname==='relay5.taperelay.com'&&hash===plan.chunkHashes.at(-1)){
+  const corrupt=new Uint8Array(objects.get(hash));corrupt[0]^=1;
+  return new Response(corrupt);
+ }
+ return new Response(objects.get(hash));
+}})};
+const reader=await openRelayVideo(relaySdk,{manifest:plan.manifestObject.sha256,servers:['relay1.taperelay.com:4246','relay4.taperelay.com:4246','relay5.taperelay.com:4246']});
+assert.deepEqual(await reader.read(0,16),bytes.slice(0,16),'Playable bytes survive missing replica and alternate port failover');
+assert.equal(requests.filter(url=>url.startsWith('relay4.taperelay.com:4246/v1/objects/')).length,1,'Successful fallback port is reused for data');
+await assert.rejects(()=>reader.read(chunkSize,bytes.length),/hash-mismatch/,'Neither alternate ports nor replica fallback accept corrupt bytes');
+const failedRepair=await checkAssets({sdk:{...relaySdk,sessionAuth:()=>({}),createTapeStore:({client})=>({
+ check:async()=>({objects:3,servers:{'relay1.taperelay.com:443':{ok:false,missing:1}}}),
+ repair:async()=>{assert.deepEqual(await client.getObject('relay4.taperelay.com:4246',plan.manifestObject.sha256),plan.manifestObject.bytes);return {'relay1.taperelay.com:443':{repaired:0,failed:[plan.chunkHashes[0]],code:'quota-exceeded'}};},
+})},controller,film});
+assert.match(failedRepair.report,/缺 1.*失败 1.*quota-exceeded/);
 const audio=Buffer.alloc(44+8000*8*2);audio.write('RIFF',0);audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);audio.writeUInt32LE(8000,24);audio.writeUInt32LE(16000,28);audio.writeUInt16LE(2,32);audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
 const browser=await chromium.launch({channel:'msedge',headless:true});const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 try{

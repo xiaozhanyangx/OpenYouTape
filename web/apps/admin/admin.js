@@ -1,4 +1,5 @@
 import '../../shared/theme.js';
+import {openRelayVideo} from '../../shared/relay-read.js';
 import {hydratePosters,attachPoster,posterSource,posterMarker} from '../../shared/relay-posters.js';
 let posterCleanup=()=>{},previewCleanup=()=>{};
 import {setupIntegration} from './integration.js';
@@ -33,13 +34,39 @@ function publish(){return heading('片库与发布','整理影片并更新 TapeR
 function render(){posterCleanup();document.querySelectorAll('[data-tab]').forEach(a=>a.classList.toggle('active',a.dataset.tab===tab));const pages={overview,films:filmsPage,resources,categories,publish};root.innerHTML=(pages[tab]||overview)();document.dispatchEvent(new Event('oyt-render'));posterCleanup=hydratePosters(root,films);}
 function showPoster(ref){previewCleanup();const box=document.querySelector('#poster-preview');box.replaceChildren();if(!ref){box.textContent='海报预览';return;}const img=document.createElement('img');img.alt='TapeRelay 海报预览';img.addEventListener('postererror',()=>{box.textContent='海报暂时无法加载，请稍后重试';},{once:true});box.append(img);previewCleanup=attachPoster(img,ref);}
 function preview(){const film=films.find(f=>f.id===editing);showPoster(film?.posterRelay);}
-let videoPlayback=null,videoGeneration=0;
-function closeVideo(){videoGeneration++;if(videoPlayback){try{videoPlayback.close();}catch{}videoPlayback=null;}const video=document.querySelector('#video-preview video');if(video){video.pause();video.removeAttribute('src');video.load();}}
+let videoPlayback=null,videoGeneration=0,videoAbort;
+function closeVideo(){videoGeneration++;videoAbort?.abort();videoAbort=null;if(videoPlayback){try{videoPlayback.close();}catch{}videoPlayback=null;}const video=document.querySelector('#video-preview video');if(video){video.pause();video.removeAttribute('src');video.load();}}
 function playbackNote(text){document.querySelector('#video-playback-status').textContent=text;}
-async function withRetry(task,note,attempts=3,timeoutText='读取超时，TapeRelay 节点无响应',timeout=10000){let last;for(let i=0;i<attempts;i++){if(i)note('连接失败，第 '+i+' 次重试…');try{return await Promise.race([task(),new Promise((_,fail)=>setTimeout(()=>fail(new Error(timeoutText)),timeout))]);}catch(error){last=error;await new Promise(resolve=>setTimeout(resolve,800*i));}}throw last;}
-// 按 /v1/info 响应快慢排节点：握手十秒以上的排在后面，读取时先试快的
-async function orderServers(servers){const probes=await Promise.all(servers.map(async name=>{const started=performance.now();try{const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),4000);const response=await fetch('https://'+name+'/v1/info',{cache:'no-store',signal:ac.signal});clearTimeout(timer);return {name,ms:response.ok?performance.now()-started:Infinity};}catch{return {name,ms:Infinity};}}));return probes.sort((a,b)=>a.ms-b.ms).map(probe=>probe.name);}
-function showVideo(ref){closeVideo();const box=document.querySelector('#video-preview');if(!ref){box.textContent='暂无视频，上传后在此预览';playbackNote('');return;}const video=document.createElement('video');video.controls=true;video.playsInline=true;video.preload='auto';box.replaceChildren(video);const generation=videoGeneration;video.addEventListener('error',()=>{if(generation===videoGeneration)playbackNote('视频解码失败：'+(video.error?.message||'格式或编码不受支持，建议 MP4 / H.264'));});video.addEventListener('loadeddata',()=>{if(generation===videoGeneration)playbackNote('首帧已解码，点击播放。');});playbackNote('正在检测节点响应…');(async()=>{try{const sdk=await import('./sdk.bundle.js');const servers=await orderServers(ref.servers),requestTimeout=12000,budget=requestTimeout*servers.length+10000;const client=sdk.createStoreClient({mirrors:'auto',timeoutMs:requestTimeout});const bytes=await withRetry(()=>sdk.readObject(client,servers,ref.manifest,{maxBytes:16384}),playbackNote,2,'清单读取超时',budget);if(generation!==videoGeneration)return;const manifest=sdk.parseManifest(new TextDecoder().decode(bytes));playbackNote('清单已读取（'+(manifest.size/1048576).toFixed(1)+' MiB），准备视频流…');const handle=await sdk.streamMedia(video,{size:manifest.size,read:(start,end)=>withRetry(()=>sdk.readFile(client,servers,manifest,{start,end}),text=>{if(generation===videoGeneration)playbackNote(text);},2,'数据块读取超时',budget)},{onError:error=>{if(generation===videoGeneration)playbackNote('视频流中断：'+error.message);}});if(generation!==videoGeneration){handle.close();return;}videoPlayback=handle;playbackNote('已就绪 · '+handle.kind+' · '+(Number.isFinite(handle.duration)?Math.round(handle.duration)+' 秒':'时长未知')+' · 点击播放');}catch(error){if(generation===videoGeneration){playbackNote('视频暂时无法播放：'+error.message);if(!video.src&&!video.srcObject)box.textContent='视频暂时无法播放：'+error.message;}}})();}
+async function showVideo(ref){
+ closeVideo();
+ const box=document.querySelector('#video-preview');
+ if(!ref){box.textContent='暂无视频，上传后在此预览';playbackNote('');return;}
+ const video=document.createElement('video');
+ video.controls=true;video.playsInline=true;video.preload='auto';box.replaceChildren(video);
+ const generation=videoGeneration;
+ videoAbort=new AbortController();
+ const signal=videoAbort.signal;
+ video.addEventListener('error',()=>{
+  if(generation===videoGeneration)playbackNote('视频解码失败：'+(video.error?.message||'格式或编码不受支持，建议 MP4 / H.264'));
+ });
+ playbackNote('正在读取 TapeRelay 视频…');
+ try{
+  const sdk=await import('./sdk.bundle.js');
+  const reader=await openRelayVideo(sdk,ref,{signal});
+  if(signal.aborted)return;
+  const handle=await sdk.streamMedia(video,reader,{onError:error=>{
+   if(!signal.aborted)playbackNote('视频流中断：'+error.message);
+  }});
+  if(signal.aborted){handle.close();return;}
+  videoPlayback=handle;
+  playbackNote('视频已就绪，点击播放。');
+ }catch(error){
+  if(signal.aborted)return;
+  playbackNote('视频暂时无法播放：'+error.message);
+  if(!video.src&&!video.srcObject)box.textContent='视频读取失败，可重新尝试。';
+ }
+}
+
 function previewVideo(){const film=films.find(f=>f.id===editing);showVideo(film?.relay);}
 function showEditorTab(name){document.querySelectorAll('[data-editor-tab]').forEach(button=>button.setAttribute('aria-selected',button.dataset.editorTab===name?'true':'false'));document.querySelectorAll('#editor .editor-pane').forEach(pane=>pane.hidden=pane.id!=='editor-'+name+'-pane');if(name==='poster')preview();if(name==='video')previewVideo();else closeVideo();}
 function renderEditorResources(){const film=editing?films.find(f=>f.id===editing):null;const fill=(selector,entries,empty)=>{document.querySelector(selector).innerHTML=entries.length?entries.map(([key,label])=>`<div class="resource-item"><span>${esc(label)}</span><button type="button" class="text-link" data-remove-resource="${key}">移除引用</button></div>`).join(''):`<p class="field-note">${empty}</p>`;};const videos=film?[...(film.relay?[['original','原始片源']]:[]),...(film.sources||[]).map(s=>['source:'+s.id,s.label])]:[];const posters=film?.posterRelay?[['poster','海报']]:[];const subtitles=film?(film.subtitles||[]).map(s=>['subtitle:'+s.lang,s.label+'字幕']):[];fill('#video-resource-list',videos,film?'暂无视频资源':'保存影片后即可上传资源');fill('#poster-resource-list',posters,film?'暂无海报资源':'保存影片后即可上传资源');fill('#subtitle-resource-list',subtitles,film?'暂无字幕资源':'保存影片后即可上传资源');if(film&&videos.length)document.querySelector('#video-resource-list').insertAdjacentHTML('beforeend','<p class="field-note"><button type="button" class="text-link" data-integrate="check-assets" data-film="'+esc(film.id)+'">检查并补齐副本</button></p>');for(const selector of ['#resource-poster-file','#resource-video-file','#resource-video-quality','#resource-subtitle-file','#resource-subtitle-language','[data-upload-resource]'])document.querySelectorAll(selector).forEach(control=>control.disabled=!film);const note=!film?'':integration?.ready()?'':'需在顶部登录钱包后才能上传。';for(const kind of ['video','poster','subtitle'])document.querySelector('#'+kind+'-resource-status').textContent=note;const copy=document.querySelector('#copy-status');if(copy)copy.textContent='';}
