@@ -63,3 +63,5 @@ unpaidState.holder=other;await assert.rejects(()=>unpaidManager.assert(),/变化
 for(const state of ['not-opened','store-changed','blocked','no-such-token']){unpaidState.status=state;await assert.rejects(()=>unpaidManager.connect('1405.2.265'),state==='not-opened'?/尚未开通/:/链上状态/);}
 assert.equal(signed,beforeUnpaid+1,'Invalid containers/stores never request authorization');
 console.log('PASS: unpaid holder login and ongoing authorization, ownership change rejection and distinct blocked/unopened/invalid status errors.');
+
+const currentOwnerSdk={...fastSdk,findCurrentCircuits:async()=>({circuits:[{name:'1405.2.265.tape'}],complete:true}),findCircuits:async()=>{throw new Error('Recent-log scan must not hide current holdings');}};const currentOwner=new WalletController({sdk:currentOwnerSdk,provider});const holdings=await currentOwner.discover();assert.deepEqual(holdings.circuits,['1405.2.265.tape']);assert.equal(holdings.scan.source,'holdings');assert.equal(holdings.scan.complete,true);console.log('PASS: current holdings discovery bypasses incomplete recent-log scans.');

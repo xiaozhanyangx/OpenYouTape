@@ -28,9 +28,13 @@ export class WalletController {
     let scan;
     if(forceScan||!circuits.length){
      onProgress('钱包已连接，正在查询 X Layer 最近电路记录…');
+     let current;
+     if(this.sdk.findCurrentCircuits){try{onProgress('正在读取当前持有的容器…');current=await wait(this.sdk.findCurrentCircuits(this.kernel,address,{signal,onProgress:value=>{if(!signal.aborted)onProgress('正在核验当前持有电路，已检查 '+value.checked+' 项…');}}));await verify(current.circuits.map(item=>item.name));}catch(error){signal.throwIfAborted();}}
+     if(!current?.complete||!circuits.length){
      const starter=this.sdk.STARTERS?.[196];
      const found=await wait(this.sdk.findCircuits(this.kernel,address,{signal,chainIds:[196],known:starter?{196:[{cpu:starter.cpu,index:starter.cpuIndex}]}:{},onScan:value=>scan=value,onProgress:value=>{if(!signal.aborted)onProgress('钱包已连接，已查询 '+value.blocks+' 个区块，正在查找电路…');}}));
      await verify(found.map(item=>item.name));
+     }else{scan={source:'holdings',complete:true};}
     }
     const current=await wait(this.provider.request({method:'eth_accounts'}));
     if(epoch!==this.epoch||current[0]?.toLowerCase()!==address.toLowerCase()||Number(await wait(this.provider.request({method:'eth_chainId'})))!==196)throw new Error('查询期间钱包或网络发生变化，请重新加载电路');

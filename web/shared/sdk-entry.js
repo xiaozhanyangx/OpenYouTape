@@ -4,3 +4,5 @@ export {zipSync} from 'fflate';
 
 export {findCircuits} from '../vendor/mycircuits.js';
 export {STARTERS} from '@taperelay/client/src/starter.mjs';
+
+export {findCurrentCircuits} from '../vendor/current-circuits.js';
