@@ -1,4 +1,3 @@
-import {STARTERS} from '@taperelay/client/src/starter.mjs';
 import {selectorOf} from '@taperelay/client/src/core.mjs';
 import {encodeCall,decodeResult} from '@taperelay/client/vendor/tapekit-kernel/abi.js';
 import {MULTICALL3,encodeAggregate3,decodeAggregate3} from '@taperelay/client/src/multicall.mjs';
@@ -7,12 +6,13 @@ import {circuitName} from '@taperelay/client/src/circuit.mjs';
 import {abortable} from '../shared/abortable.js';
 
 const RETRIES=3,BACKOFF_MS=800;
+const BATCH=200;
 
-// Read present ownership on the official processor; transfer age does not matter.
+// Read present ownership across the registry; transfer age does not matter.
 // 先按法定人数读；某些公共节点不可达（例如只剩 OKX）时，改逐家单节点读。
 // 单节点结果只作候选：控制台随后仍逐个读链核对持有人，才允许进入工作台。
-export async function findCurrentCircuits(kernel,owner,{signal,onProgress=()=>{},maxIds=5000}={}){
- const starter=STARTERS[196],net=kernel.networks.find(net=>net.chainId===196),rpc=kernel.rpc.forChain(196);
+export async function findCurrentCircuits(kernel,owner,{signal,onProgress=()=>{},maxIds=5000,maxProcessors=4096}={}){
+ const net=kernel.networks.find(net=>net.chainId===196),rpc=kernel.rpc.forChain(196);
  const wait=value=>abortable(value,signal);signal?.throwIfAborted();
  // 每个运营方挑一个节点：同一运营方的多个域名只算一个退路
  const singles=[],operators=new Set();
@@ -52,25 +52,64 @@ export async function findCurrentCircuits(kernel,owner,{signal,onProgress=()=>{}
  const call=(to,signature,types=[],values=[])=>({method:'eth_call',params:[{to,data:encodeCall(selectorOf(signature),types,values)},pin]});
  const read=async requests=>{const results=await many(requests);if(!results)throw new Error('无法读取当前持有电路，请检查网络后重试');return results;};
  const address=value=>{try{return decodeResult(['address'],value)[0].toLowerCase();}catch{return '';}};
- const [cpu]=await read([call(net.factory,'cpuAt(uint256)',['uint256'],[BigInt(starter.cpuIndex)])]);
- if(address(cpu?.value)!==starter.cpu.toLowerCase())throw new Error('官方处理器地址核验失败');
- const [balance,counter]=await read([call(starter.cpu,'balanceOf(address)',['address'],[owner]),call(starter.cpu,'nextId()')]);
- if(!balance?.ok||!counter?.ok)throw new Error('无法读取当前持有电路');
- const wanted=BigInt(balance.value),last=BigInt(counter.value),found=[];
- if(wanted===0n)return {circuits:[],complete:true,checked:0};
- let checked=0;
- for(let high=last;high>=1n&&checked<maxIds;){
-  signal?.throwIfAborted();
-  const count=Number(high<200n?high:200n),size=Math.min(count,maxIds-checked);
-  const ids=Array.from({length:size},(_,index)=>high-BigInt(index));
-  const calls=ids.map(id=>({to:starter.cpu,data:encodeCall(selectorOf('ownerOf(uint256)'),['uint256'],[id])}));
-  const [reply]=await read([{method:'eth_call',params:[{to:MULTICALL3,data:encodeAggregate3(calls)},pin]}]);
-  if(!reply?.ok)throw new Error('批量核验持有人失败');
-  const results=decodeAggregate3(reply.value,size);
-  results.forEach((result,index)=>{if(result.ok&&address(result.data)===owner.toLowerCase())found.push({name:circuitName({chainId:196,processor:starter.cpuIndex,id:ids[index]})});});
-  checked+=size;onProgress({checked,found:found.length});
-  if(BigInt(found.length)===wanted)return {circuits:found,complete:true,checked};
-  high-=BigInt(size);
+ const number=result=>result?.ok&&/^0x[0-9a-f]{64}$/i.test(result.data)?BigInt(result.data):null;
+ const aggregate=async calls=>{
+  const results=[];
+  for(let offset=0;offset<calls.length;offset+=BATCH*3){
+   const parts=[];
+   for(let cursor=offset;cursor<Math.min(calls.length,offset+BATCH*3);cursor+=BATCH)parts.push(calls.slice(cursor,cursor+BATCH));
+   const replies=await read(parts.map(items=>({method:'eth_call',params:[{to:MULTICALL3,data:encodeAggregate3(items.map(item=>item.params[0]))},pin]})));
+   replies.forEach((reply,index)=>results.push(...decodeAggregate3(reply.value,parts[index].length)));
+  }
+  return results;
+ };
+ const [countResult]=await read([call(net.factory,'cpuCount()')]);
+ const count=number({ok:countResult.ok,data:countResult.value});
+ if(count===null)throw new Error('无法读取 X Layer 处理器数量');
+ const scope=Number(count>BigInt(maxProcessors)?BigInt(maxProcessors):count);
+ const registry=await aggregate(Array.from({length:scope},(_,index)=>call(net.factory,'cpuAt(uint256)',['uint256'],[BigInt(index)])));
+ let complete=BigInt(scope)===count;
+ const processors=[];
+ for(const [index,result] of registry.entries()){
+  const cpu=result.ok?address(result.data):'';
+  if(cpu&&!/^0x0{40}$/.test(cpu))processors.push({cpu,index});
+  else complete=false;
  }
- return {circuits:found,complete:BigInt(found.length)===wanted,checked};
+ const balances=await aggregate(processors.map(({cpu})=>call(cpu,'balanceOf(address)',['address'],[owner])));
+ const holdings=[];
+ for(const [index,result] of balances.entries()){
+  const balance=number(result);
+  if(balance===null)complete=false;
+  else if(balance>0n)holdings.push({...processors[index],balance});
+ }
+ const counters=await aggregate(holdings.map(({cpu})=>call(cpu,'nextId()')));
+ const found=[];
+ let checked=0;
+ for(const [position,{cpu,index,balance}] of holdings.entries()){
+  const ids=new Set();
+  const last=number(counters[position]);
+  try{
+   if(last===null){
+    // Some processors optionally implement ERC-721 owner enumeration.
+    const limit=Number(balance>BigInt(maxIds)?BigInt(maxIds):balance);
+    const replies=await aggregate(Array.from({length:limit},(_,i)=>call(cpu,'tokenOfOwnerByIndex(address,uint256)',['address','uint256'],[owner,BigInt(i)])));
+    for(const reply of replies){const id=number(reply);if(id!==null)ids.add(id);}
+    checked+=limit;
+   }else{
+    let high=last;
+    for(let scanned=0;high>=1n&&scanned<maxIds&&BigInt(ids.size)<balance;){
+     signal?.throwIfAborted();
+     const size=Math.min(Number(high<BigInt(BATCH)?high:BigInt(BATCH)),maxIds-scanned);
+     const range=Array.from({length:size},(_,offset)=>high-BigInt(offset));
+     const replies=await aggregate(range.map(id=>call(cpu,'ownerOf(uint256)',['uint256'],[id])));
+     replies.forEach((reply,offset)=>{if(reply.ok&&address(reply.data)===owner.toLowerCase())ids.add(range[offset]);});
+     scanned+=size;checked+=size;high-=BigInt(size);
+     onProgress({checked,found:found.length+ids.size});
+    }
+   }
+  }catch{signal?.throwIfAborted();}
+  for(const id of ids)found.push({name:circuitName({chainId:196,processor:index,id})});
+  if(BigInt(ids.size)!==balance)complete=false;
+ }
+ return {circuits:found,complete,checked};
 }

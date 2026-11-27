@@ -9,7 +9,7 @@
     "predev": "npm run build",
     "build": "node scripts/build.mjs",
     "check": "node scripts/check.mjs",
-    "verify": "node tests/verify-login.mjs && node tests/verify-manual-login.mjs && node tests/verify-theme.mjs && node tests/verify-wallet.mjs && node tests/verify-catalog.mjs && node tests/verify-catalog-ui.mjs && node tests/verify-posters.mjs && node tests/verify-media.mjs && node tests/verify.mjs && node tests/verify-admin.mjs && node tests/verify-release.mjs && node tests/verify-build.mjs"
+    "verify": "node tests/verify-login.mjs && node tests/verify-manual-login.mjs && node tests/verify-theme.mjs && node tests/verify-wallet.mjs && node tests/verify-catalog.mjs && node tests/verify-catalog-ui.mjs && node tests/verify-posters.mjs && node tests/verify-media.mjs && node tests/verify.mjs && node tests/verify-admin.mjs && node tests/verify-release.mjs && node tests/verify-hosted-publish.mjs && node tests/verify-build.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
@@ -18,6 +18,7 @@
   "dependencies": {
     "@taperelay/client": "0.1.0-test.132",
     "@tapestore/client": "0.1.0-test.132",
+    "ethers": "6.17.0",
     "fflate": "0.8.3"
   }
 }

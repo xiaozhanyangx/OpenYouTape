@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import {AbiCoder} from 'ethers';
+import {selectorOf} from '@taperelay/client';
 import {WalletController} from '../apps/admin/wallet-controller.js';
+import {findCurrentCircuits} from '../vendor/current-circuits.js';
 const owner='0x'+'1'.repeat(40),other='0x'+'2'.repeat(40);let address=owner,holder=owner,chain='0xc4',signed=0,sent=0;
 const events={};const provider={on:(k,v)=>events[k]=v,request:async({method})=>{if(method==='eth_chainId')return chain;if(method==='eth_accounts'||method==='eth_requestAccounts')return [address];if(method==='eth_sendTransaction'){sent++;return '0x123';}if(method==='eth_getTransactionReceipt')return {status:'0x1'};throw new Error(method);}};
 const sdk={createKernel:()=>({resolve:async()=>({status:'ok',holder,container:other})}),normalizeCircuitInput:s=>s.endsWith('.tape')?s:s+'.tape',readDiscovery:async()=>({status:'ok',primaryNames:['relay1.taperelay.com:443'],serverNames:['relay1.taperelay.com:443']}),eip1193Wallet:()=>({}),authorizeSession:async()=>{signed++;return {privateKey:new Uint8Array([9]),delegation:{},expires:Date.now()/1000+3600};},delegationSigner:()=>owner};
@@ -64,4 +67,38 @@ for(const state of ['not-opened','store-changed','blocked','no-such-token']){unp
 assert.equal(signed,beforeUnpaid+1,'Invalid containers/stores never request authorization');
 console.log('PASS: unpaid holder login and ongoing authorization, ownership change rejection and distinct blocked/unopened/invalid status errors.');
 
-const currentOwnerSdk={...fastSdk,findCurrentCircuits:async()=>({circuits:[{name:'1405.2.265.tape'}],complete:true}),findCircuits:async()=>{throw new Error('Recent-log scan must not hide current holdings');}};const currentOwner=new WalletController({sdk:currentOwnerSdk,provider});const holdings=await currentOwner.discover();assert.deepEqual(holdings.circuits,['1405.2.265.tape']);assert.equal(holdings.scan.source,'holdings');assert.equal(holdings.scan.complete,true);console.log('PASS: current holdings discovery bypasses incomplete recent-log scans.');
+const currentOwnerSdk={...fastSdk,findCurrentCircuits:async()=>({circuits:[{name:'1405.2.265.tape'},{name:'1.2.416.tape'}],complete:true}),findCircuits:async()=>{throw new Error('Recent-log scan must not hide current holdings');}};
+const currentOwner=new WalletController({sdk:currentOwnerSdk,provider});
+const holdings=await currentOwner.discover(['1405.2.265.tape']);
+assert.deepEqual(holdings.circuits,['1405.2.265.tape','1.2.416.tape'],'A cached circuit must not hide holdings on other processors');
+assert.equal(holdings.scan.source,'holdings');assert.equal(holdings.scan.complete,true);
+
+const abi=AbiCoder.defaultAbiCoder(),factory='0x'+'a'.repeat(40);
+const word=number=>abi.encode(['uint256'],[number]);
+const addressOfCpu=index=>'0x'+(index+1n).toString(16).padStart(40,'0');
+const selectors=Object.fromEntries(['cpuCount()','cpuAt(uint256)','balanceOf(address)','nextId()','ownerOf(uint256)','tokenOfOwnerByIndex(address,uint256)','aggregate3((address,bool,bytes)[])'].map(signature=>[signature,selectorOf(signature)]));
+function simulateCall(to,data){
+ const selector=data.slice(0,10),raw='0x'+data.slice(10);
+ if(selector===selectors['cpuCount()'])return word(417n);
+ if(selector===selectors['cpuAt(uint256)'])return abi.encode(['address'],[addressOfCpu(BigInt(raw))]);
+ const processor=BigInt(to)-1n;
+ const id=processor===265n?1405n:processor===416n?1n:null;
+ if(selector===selectors['balanceOf(address)'])return word(id===null?0n:1n);
+ if(selector===selectors['nextId()'])return processor===265n?word(1409n):null;
+ if(selector===selectors['ownerOf(uint256)'])return abi.encode(['address'],[BigInt(raw)===id?owner:other]);
+ if(selector===selectors['tokenOfOwnerByIndex(address,uint256)'])return id===null?null:word(id);
+ throw new Error('Unexpected contract call '+selector);
+}
+const registryRpc={pinBlock:async()=>'0x1234',many:async requests=>requests.map(({params:[{to,data},block]})=>{
+ assert.equal(block,'0x1234','All registry and ownership reads are pinned to the same block');
+ if(data.slice(0,10)!==selectors['aggregate3((address,bool,bytes)[])'])return {ok:true,value:simulateCall(to,data)};
+ const [calls]=abi.decode(['tuple(address target,bool allowFailure,bytes callData)[]'],'0x'+data.slice(10));
+ const entries=calls.map(({target,callData})=>{const result=simulateCall(target,callData);return [result!==null,result??'0x'];});
+ return {ok:true,value:abi.encode(['tuple(bool success,bytes returnData)[]'],[entries])};
+})};
+const registry={networks:[{chainId:196,factory}],rpc:{forChain:()=>registryRpc}};
+const acrossProcessors=await findCurrentCircuits(registry,owner);
+assert.deepEqual(acrossProcessors.circuits,[{name:'1405.2.265.tape'},{name:'1.2.416.tape'}]);
+assert.equal(acrossProcessors.complete,true,'Current ownership can also be enumerated by a processor with no nextId');
+assert.equal((await findCurrentCircuits(registry,owner,{maxProcessors:416})).complete,false,'A bounded registry scan must report incomplete coverage');
+console.log('PASS: cached candidates are merged with actual holdings across X Layer processors.');

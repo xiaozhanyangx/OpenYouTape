@@ -9,8 +9,9 @@ function apply(theme){
   const label=dark?'切换到日间模式':'切换到夜间模式';
   button.setAttribute('aria-label',label);button.setAttribute('title',label);
   button.setAttribute('aria-pressed',String(dark));
-  button.querySelector('[data-theme-label]').textContent=dark?'日间':'夜间';
-  button.querySelector('[data-theme-icon]').textContent=dark?'☀':'☾';
+  const text=button.querySelector('[data-theme-label]'),icon=button.querySelector('[data-theme-icon]');
+  if(text)text.textContent=dark?'日间':'夜间';
+  if(icon)icon.textContent=dark?'☀':'☾';
  }
 }
 apply(preference());
