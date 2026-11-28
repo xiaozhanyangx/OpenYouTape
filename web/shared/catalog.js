@@ -15,6 +15,10 @@ export const defaults = [
 export const KEY='oyt-catalog-v1';
 export const sampleVideo='https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
 export const types=['纪录片','短片','自然','旅行','独立电影'];
+export function selectFeaturedFilms(films){
+ const featured=films.filter(film=>film.featured);
+ return featured.length?featured:films.slice(0,1);
+}
 let publicFilms=[],publicSite={};
 let publicContent,publicCatalogStatus='ready';
 export function setPublicCatalogStatus(status){publicCatalogStatus=status;}

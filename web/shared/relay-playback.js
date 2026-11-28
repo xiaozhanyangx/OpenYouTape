@@ -40,18 +40,18 @@ export function prepareRelayPlayback(ref, {prebuffer=false}={}) {
 export function startRelayPlayback(media, ref, {onStatus,onError,prepared}) {
  const preparation=prepared??prepareRelayPlayback(ref);
  const {signal}=preparation;
- let stream,reader,startupTimer,lastUpdate=0,ready=false;
+ let stream,reader,startupTimer,lastUpdate=0,ready=false,attachment=0;
  const report = state => {
   if (!signal.aborted) onStatus(messages[state]);
  };
- const closeStream = () => {
-  reader?.close?.();
-  if (stream) { stream.close(); return; }
+ const detachStream = () => {
+  stream?.close();
+  stream=null;
   // The SDK may have attached a MediaSource while it is still waiting for sourceopen.
   const url=media.getAttribute('src');
   if (!media.srcObject && !url?.startsWith('blob:')) return;
   if (url) URL.revokeObjectURL(url);
-  media.srcObject=null;
+  if(media.srcObject)media.srcObject=null;
   media.removeAttribute('src');
   media.load();
  };
@@ -61,7 +61,8 @@ export function startRelayPlayback(media, ref, {onStatus,onError,prepared}) {
   preparation.close();
   // Closing MediaSource can shrink the duration and move the playhead.
   onError(error);
-  closeStream();
+  reader?.close?.();
+  detachStream();
  };
  const onReady = () => {
   if (media.seeking) return;
@@ -97,19 +98,36 @@ export function startRelayPlayback(media, ref, {onStatus,onError,prepared}) {
  for (const [event,listener] of Object.entries(events)) media.addEventListener(event,listener,{signal});
  report('loading');
  noteStartupActivity();
+ async function attachStream(sdk,retry=true){
+  const current=++attachment;
+  const onStreamError=error=>{
+   if(signal.aborted||current!==attachment)return;
+   const invalidState=error?.name==='InvalidStateError'||/the object is in an invalid state/i.test(error?.message??'');
+   if(retry&&!ready&&globalThis.ManagedMediaSource&&invalidState){
+    detachStream();
+    report('preparing');
+    noteStartupActivity();
+    void attachStream(sdk,false);
+   }else fail(error);
+  };
+  try{
+   const handle=await sdk.streamMedia(media,reader,{ahead:12,behind:10,onError:onStreamError});
+   if(signal.aborted||current!==attachment)handle.close();
+   else stream=handle;
+  }catch(error){onStreamError(error);}
+ }
  (async()=>{
   const opened=await preparation.open({onProgress,onObjectRead:noteStartupActivity});
   reader=opened.reader;
   if(signal.aborted)reader.close?.();
   signal.throwIfAborted();
   report('preparing');
-  const handle = await opened.sdk.streamMedia(media,reader,{ahead:12,behind:10,onError:fail});
-  if (signal.aborted) handle.close();
-  else stream=handle;
+  await attachStream(opened.sdk);
  })().catch(fail);
  return ()=>{
   clearTimeout(startupTimer);
   preparation.close();
-  closeStream();
+  reader?.close?.();
+  detachStream();
  };
 }

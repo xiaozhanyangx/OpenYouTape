@@ -13,7 +13,7 @@ export function setupPlayback(film,media,status,{captionChoice,rememberCaption,p
   stopSource?.();
   stopSource=null;
   media.pause();
-  media.srcObject=null;
+  if(media.srcObject)media.srcObject=null;
   media.removeAttribute('src');
   media.load();
  }

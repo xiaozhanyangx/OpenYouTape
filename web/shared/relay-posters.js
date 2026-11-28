@@ -49,8 +49,13 @@ async function retry(task){
   }
  }
 }
-async function readPoster(ref,maxBytes){
- const sdk=await import('./sdk.bundle.js');const client=sdk.createStoreClient({mirrors:'auto'});const manifest=sdk.parseManifest(new TextDecoder().decode(await retry(()=>sdk.readObject(client,ref.servers,ref.manifest,{maxBytes:16384}))));if(!Number.isSafeInteger(manifest.size)||manifest.size<=0||manifest.size>maxBytes)throw new Error('图片大小无效');const bytes=await retry(()=>sdk.readFile(client,ref.servers,manifest));if(bytes.length!==manifest.size)throw new Error('图片长度不符');return new Blob([bytes],{type:imageType(bytes)});
+export async function readRelayPoster(sdk,ref,maxBytes,client=sdk.createStoreClient({mirrors:'auto'})){
+ const manifestBytes=await retry(()=>sdk.readObject(client,ref.servers,ref.manifest,{maxBytes:16384}));
+ const manifest=sdk.parseManifest(new TextDecoder().decode(manifestBytes));
+ if(!Number.isSafeInteger(manifest.size)||manifest.size<=0||manifest.size>maxBytes)throw new Error('图片大小无效');
+ const bytes=await retry(()=>sdk.readFile(client,ref.servers,manifest));
+ if(bytes.length!==manifest.size)throw new Error('图片长度不符');
+ return new Blob([bytes],{type:imageType(bytes)});
 }
 function posterBlob(ref,maxBytes){
  const manifest=ref.manifest;
@@ -68,7 +73,8 @@ function posterBlob(ref,maxBytes){
    if(stored.size>maxBytes)throw new Error('图片大小无效');
    return rememberPoster(manifest,stored);
   }
-  const blob=await readPoster(ref,maxBytes);
+  const sdk=await import('./sdk.bundle.js');
+  const blob=await readRelayPoster(sdk,ref,maxBytes);
   storePoster(manifest,blob);
   return rememberPoster(manifest,blob);
  })();
@@ -104,4 +110,35 @@ export function attachPoster(element,ref,{maxBytes=Number.MAX_SAFE_INTEGER}={}){
  }).catch(failed);
  return ()=>{request.abort();element.removeEventListener('error',failed);if(url)URL.revokeObjectURL(url);};
 }
-export function hydratePosters(root,films){const cleanups=[];const refs=new Map(films.map(f=>[f.id,f.posterRelay]));const start=element=>{const ref=refs.get(element.dataset.relayPoster);if(ref)cleanups.push(attachPoster(element,ref));};const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);start(entry.target);}},{rootMargin:'250px'}):null;for(const element of root.querySelectorAll('[data-relay-poster]')){if(observer&&element.tagName==='IMG'&&element.loading==='lazy')observer.observe(element);else start(element);}return ()=>{observer?.disconnect();cleanups.forEach(cleanup=>cleanup());};}
+export function hydratePosters(root,films){
+ const cleanups=[],refs=new Map(films.map(film=>[film.id,film.posterRelay]));
+ const start=element=>{
+  const ref=refs.get(element.dataset.relayPoster);
+  if(!ref)return;
+  const loadRelay=()=>cleanups.push(attachPoster(element,ref));
+  if(!element.hasAttribute('data-static-poster')){loadRelay();return;}
+  const done=()=>{element.dataset.posterState='ready';};
+  const failed=()=>{
+   listeners.abort();
+   element.src=posterPlaceholder;
+   loadRelay();
+  };
+  const listeners=new AbortController();
+  cleanups.push(()=>listeners.abort());
+  if(element.complete){
+   if(element.naturalWidth>0)done();
+   else failed();
+  }else{
+   element.addEventListener('load',done,{signal:listeners.signal,once:true});
+   element.addEventListener('error',failed,{signal:listeners.signal,once:true});
+  }
+ };
+ const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);start(entry.target);}
+ },{rootMargin:'250px'}):null;
+ for(const element of root.querySelectorAll('[data-relay-poster]')){
+  if(observer&&element.tagName==='IMG'&&element.loading==='lazy')observer.observe(element);
+  else start(element);
+ }
+ return ()=>{observer?.disconnect();cleanups.forEach(cleanup=>cleanup());};
+}

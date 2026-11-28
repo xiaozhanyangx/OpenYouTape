@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {writeFeaturedPosters} from '../scripts/featured-posters.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const build=(...args)=>spawnSync(process.execPath,['scripts/build.mjs',...args],{cwd:root,encoding:'utf8'});
 const directory=await mkdtemp(join(tmpdir(),'oyt-snapshot-'));
@@ -16,6 +17,7 @@ try{
  assert.notEqual(build('--circuit','https://example.com').status,0);
  assert.notEqual(build('--circuit').status,0);
  assert.notEqual(build('--catalog','backup.json').status,0);
+ assert.notEqual(build('--cache-featured-posters').status,0);
  const film={id:'film',title:'公开影片',type:'短片',year:2026,length:12};
  await writeFile(file,JSON.stringify({version:1,circuit:'123.2.0.tape',relayVersion:2,films:[film,{...film,id:'draft',title:'草稿',status:'draft'}]}));
  const packaged=build('--catalog',file);
@@ -48,10 +50,22 @@ try{
  assert.ok(!templateHtml.includes('https://example.com'),'The admin template stays portable');
  assert.deepEqual(JSON.parse(await readFile(template('site-config.json'),'utf8')),{version:1,circuit:'',pointer:'catalog'});
  await assert.rejects(()=>readFile(template('catalog.json')),error=>error.code==='ENOENT');
+ const poster={manifest:'a'.repeat(64),account:'123.2.0.tape',servers:['relay1.taperelay.com:443']};
+ const bytes=Uint8Array.of(255,216,255,217);
+ const requested=[];
+ const names=await writeFeaturedPosters(directory,[
+  {...film,featured:true,posterRelay:poster},
+  {...film,featured:true,posterRelay:poster},
+  {...film,featured:false,posterRelay:{...poster,manifest:'b'.repeat(64)}},
+ ],{enabled:true,load:async ref=>{requested.push(ref.manifest);return new Blob([bytes],{type:'image/jpeg'});}});
+ assert.deepEqual(names,[poster.manifest+'.jpg']);
+ assert.deepEqual(requested,[poster.manifest]);
+ assert.deepEqual(await readFile(join(directory,'featured-posters',names[0])),Buffer.from(bytes));
 
  assert.notEqual(build('--site-url','https://example.com/subpath').status,0);
  console.log('PASS: independent build outputs, optional scoped snapshot, and public-only catalog.');
 }finally{
+ await writeFeaturedPosters(directory,[]);
  const reset=build();
  await unlink(file).catch(()=>{});
  await rmdir(directory);

@@ -187,7 +187,7 @@ const browser=await chromium.launch({channel:'msedge',headless:true});const page
 try{
  await page.context().route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
  await page.route('https://media.test/**',route=>{const range=/bytes=(\d+)-(\d*)/.exec(route.request().headers().range||'');if(!range)return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:audio});const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),audio.length-1):audio.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${audio.length}`},body:audio.subarray(start,end+1)});});
- await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=new TextEncoder().encode(${JSON.stringify(vtt)});window.testRelayReads=[];window.testVideoRanges=[];export const createStoreClient=()=>({});export const readObject=async(_client,_servers,hash)=>{window.testRelayReads.push(hash);return new Uint8Array();};export const parseManifest=()=>({size:bytes.length,chunkSize:65536});export const readFile=async(_client,_servers,_manifest,range)=>{if(!range)return bytes;window.testVideoRanges.push(range);return bytes.slice(range.start,range.end);};export const streamMedia=()=>new Promise(()=>{});`}));
+ await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=new TextEncoder().encode(${JSON.stringify(vtt)});window.testRelayReads=[];window.testVideoRanges=[];export const createStoreClient=()=>({});export const readObject=async(_client,_servers,hash)=>{window.testRelayReads.push(hash);return new Uint8Array();};export const parseManifest=()=>({size:bytes.length,chunkSize:65536});export const readFile=async(_client,_servers,_manifest,range)=>{if(!range)return bytes;window.testVideoRanges.push(range);return bytes.slice(range.start,range.end);};export const streamMedia=()=>{if(window.testManagedAttempts!==undefined&&++window.testManagedAttempts===1)throw new DOMException('The object is in an invalid state','InvalidStateError');return new Promise(()=>{});};`}));
  const privateFilm={...film,id:'encrypted-entry',title:'加密片源测试',video:'',relay:encrypted.ref,sources:[],subtitles:[]};
  await page.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});await page.evaluate(f=>localStorage.setItem('oyt-catalog-v1',JSON.stringify(f)),[{...film,image:'https://media.test/poster.png'},privateFilm]);
  await page.goto('http://127.0.0.1:5173/#/watch/media-test',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);
@@ -247,5 +247,13 @@ try{
  await page.locator('#retry-playback').click();
  await page.waitForFunction(()=>document.querySelector('#player-status')?.textContent.includes('索引和首段'));
  assert.equal(await page.locator('#retry-playback').isVisible(),false);
+ await page.evaluate(()=>{
+  window.ManagedMediaSource=class {};
+  window.testManagedAttempts=0;
+  location.hash='/film/media-test';
+ });
+ await page.getByRole('link',{name:/立即观看|继续观看/}).click();
+ await page.waitForFunction(()=>window.testManagedAttempts===2);
+ assert.equal(await page.locator('#retry-playback').isVisible(),false,'A transient ManagedMediaSource error retries once without showing a playback error');
  assert.deepEqual(errors,[]);console.log('PASS: SRT conversion/upload, source schema, replica checks, media quality switch, subtitle display, resource management, stalled player retry.');
 }finally{await browser.close();}
