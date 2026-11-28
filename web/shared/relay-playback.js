@@ -9,7 +9,7 @@ const messages = {
 };
 const STARTUP_IDLE_MS = 25000;
 
-export function prepareRelayPlayback(ref) {
+export function prepareRelayPlayback(ref, {prebuffer=false}={}) {
  const abort = new AbortController();
  const {signal} = abort;
  let callbacks, failed=false;
@@ -21,6 +21,11 @@ export function prepareRelayPlayback(ref) {
    onProgress: progress=>callbacks?.onProgress(progress),
    onObjectRead: ()=>callbacks?.onObjectRead(),
   });
+  if(prebuffer&&reader.size>0){
+   // A one-byte range fetches and verifies its containing object. The player
+   // shares this reader, including the cached object or its pending request.
+   void reader.read(0,1).catch(()=>{});
+  }
   return {sdk,reader};
  })();
  void opening.catch(()=>{failed=true;});

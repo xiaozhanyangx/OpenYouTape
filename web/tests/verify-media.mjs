@@ -187,7 +187,7 @@ const browser=await chromium.launch({channel:'msedge',headless:true});const page
 try{
  await page.context().route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
  await page.route('https://media.test/**',route=>{const range=/bytes=(\d+)-(\d*)/.exec(route.request().headers().range||'');if(!range)return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:audio});const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),audio.length-1):audio.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${audio.length}`},body:audio.subarray(start,end+1)});});
- await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=new TextEncoder().encode(${JSON.stringify(vtt)});window.testRelayReads=[];export const createStoreClient=()=>({});export const readObject=async(_client,_servers,hash)=>{window.testRelayReads.push(hash);return new Uint8Array();};export const parseManifest=()=>({size:bytes.length});export const readFile=async()=>bytes;export const streamMedia=()=>new Promise(()=>{});`}));
+ await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=new TextEncoder().encode(${JSON.stringify(vtt)});window.testRelayReads=[];window.testVideoRanges=[];export const createStoreClient=()=>({});export const readObject=async(_client,_servers,hash)=>{window.testRelayReads.push(hash);return new Uint8Array();};export const parseManifest=()=>({size:bytes.length,chunkSize:65536});export const readFile=async(_client,_servers,_manifest,range)=>{if(!range)return bytes;window.testVideoRanges.push(range);return bytes.slice(range.start,range.end);};export const streamMedia=()=>new Promise(()=>{});`}));
  const privateFilm={...film,id:'encrypted-entry',title:'加密片源测试',video:'',relay:encrypted.ref,sources:[],subtitles:[]};
  await page.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});await page.evaluate(f=>localStorage.setItem('oyt-catalog-v1',JSON.stringify(f)),[{...film,image:'https://media.test/poster.png'},privateFilm]);
  await page.goto('http://127.0.0.1:5173/#/watch/media-test',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);
@@ -232,7 +232,8 @@ try{
  await page.clock.install();
  await page.evaluate(f=>localStorage.setItem('oyt-catalog-v1',JSON.stringify([f])),{...film,relay:ref});
  await page.goto('http://127.0.0.1:5173/#/film/media-test',{waitUntil:'domcontentloaded'});
- await page.waitForFunction(manifest=>window.testRelayReads?.includes(manifest),ref.manifest);
+ await page.waitForFunction(()=>window.testVideoRanges?.length);
+ assert.deepEqual(await page.evaluate(()=>window.testVideoRanges),[{start:0,end:1}],'The detail page preloads the initial video object before the viewer clicks');
  await page.getByRole('link',{name:/立即观看|继续观看/}).click();
  await page.waitForFunction(()=>document.querySelector('#player-status')?.textContent.includes('索引和首段'));
  assert.deepEqual(await page.evaluate(()=>window.testRelayReads),[ref.manifest],'The watch page reuses the warmed manifest and leaves subtitles until the first frame');

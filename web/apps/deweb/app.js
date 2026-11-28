@@ -11,7 +11,15 @@ let films=[],categoryNames=[];
 const captionChoices=new Map();
 document.querySelector('[data-brand-mark]').innerHTML=brandMark;
 const seoFilmIds=new Set((document.documentElement.dataset.seoFilms||'').split(' '));
-const filmRoute=(page,film)=>page==='film'&&seoFilmIds.has(film.id)?'/films/'+film.id+'/':'#/'+page+'/'+film.id;
+function filmRoute(page,film){
+ if(page==='film'&&seoFilmIds.has(film.id))return '/films/'+film.id+'/';
+ const route='#/'+page+'/'+film.id;
+ // A canonical detail page has a root <base>. Keep playback on that document
+ // so its prepared reader survives the transition.
+ return page==='watch'&&document.documentElement.dataset.seoRoute
+  ? location.pathname+location.search+route
+  : route;
+}
 const requestedCircuit=new URLSearchParams(location.search).get('circuit')||'';
 const previewCircuit=!globalThis.__OYT_PUBLIC__&&/^\d+\.2\.\d+\.tape$/.test(requestedCircuit)?requestedCircuit:'';
 let appearanceKey,siteTitle=DEFAULT_SITE_TITLE,logoCleanup=()=>{};
@@ -150,7 +158,7 @@ function syncPlaybackWarmup(page,film){
   return preparation;
  }
  if(page==='film'&&key&&!warmedFilm&&!navigator.connection?.saveData){
-  warmedFilm={key,preparation:prepareRelayPlayback(ref)};
+  warmedFilm={key,preparation:prepareRelayPlayback(ref,{prebuffer:true})};
  }
 }
 

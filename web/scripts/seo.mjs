@@ -48,13 +48,13 @@ export async function writePublicSeo({template,origin,films}){
    ['name','twitter:description',summary],['name','twitter:image',image],['name','twitter:image:alt',imageAlt],
   ];
   const head=[
-   ...(film?['<base href="/">']:[]),
    '<link rel="canonical" href="'+escape(canonical)+'">',
    ...tags.map(([attribute,key,value])=>'<meta '+attribute+'="'+key+'" content="'+escape(value)+'">'),
    '<script type="application/ld+json">'+json(schema)+'</script>',
   ].join('\n');
   const attributes=' data-seo-films="'+escape(knownFilms)+'" data-home-title="'+escape(title)+'"'+(film?' data-seo-route="/film/'+escape(film.id)+'"':'');
   return template.replace('<html lang="zh-CN"', ()=>'<html lang="zh-CN"'+attributes)
+   .replace('<head>',()=>film?'<head><base href="/">':'<head>')
    .replace(/<title>.*?<\/title>/,()=>'<title>'+escape(label)+'</title>')
    .replace(/<meta name="description" content="[^"]*">/,()=>'<meta name="description" content="'+escape(summary)+'">')
    .replace('</head>',()=>head+'\n</head>')
@@ -66,7 +66,7 @@ export async function writePublicSeo({template,origin,films}){
  for(const film of films){
   const pathname=pathOf(film.id),folder=output+pathname.slice(1);
   await mkdir(folder,{recursive:true});
-  const content='<article class="content-wrap library-page"><h1>'+escape(film.title)+'</h1><p>'+escape(film.types.join(' / ')+' · '+film.year+' · '+film.length+' 分钟')+'</p>'+(film.desc?'<p>'+escape(film.desc)+'</p>':'')+'<a class="button primary" href="/#/watch/'+film.id+'">立即观看</a></article>';
+  const content='<article class="content-wrap library-page"><h1>'+escape(film.title)+'</h1><p>'+escape(film.types.join(' / ')+' · '+film.year+' · '+film.length+' 分钟')+'</p>'+(film.desc?'<p>'+escape(film.desc)+'</p>':'')+'<a class="button primary" href="'+pathname+'#/watch/'+film.id+'">立即观看</a></article>';
   await writeFile(folder+'index.html',page({film,pathname,content}));
  }
  await copyFile(source,output+'og.png');
