@@ -15,7 +15,7 @@ export async function writeFeaturedPosters(output,films,{enabled=false,load}={})
  if(dirname(directory)!==resolve(output))throw new Error('精选海报路径不在构建目录内');
  await rm(directory,{recursive:true,force:true});
  if(!enabled)return [];
- const loadPoster=load??(ref=>readRelayPoster(sdk,ref,maxBytes,createRelayObjectClient(sdk,{signal:AbortSignal.timeout(12000)})));
+ const loadPoster=load??(ref=>readRelayPoster(sdk,ref,maxBytes,createRelayObjectClient(sdk,{signal:AbortSignal.timeout(60000)})));
  const refs=new Map(selectFeaturedFilms(films)
   .map(film=>film.posterRelay)
   .filter(ref=>!ref?.envelope&&/^[a-f0-9]{64}$/.test(ref?.manifest??''))

@@ -16,8 +16,8 @@ if(catalogArg>=0&&!process.argv[catalogArg+1])throw new Error('--catalog 需要�
 const snapshot=catalogArg>=0?JSON.parse(await readFile(process.argv[catalogArg+1],'utf8')):null;
 const config=siteConfig(arg>=0?process.argv[arg+1]:snapshot?.circuit);
 const catalog=snapshot?encodeSiteCatalog(config.circuit,snapshot,snapshot.relayVersion):null;
-const cacheFeaturedPosters=process.argv.includes('--cache-featured-posters');
-if(cacheFeaturedPosters&&!catalog)throw new Error('--cache-featured-posters 需要 --catalog 片库快照');
+const requestedFeaturedPosters=process.argv.includes('--cache-featured-posters');
+if(requestedFeaturedPosters&&!catalog)throw new Error('--cache-featured-posters 需要 --catalog 片库快照');
 if(snapshot&&snapshot.circuit!==config.circuit)throw new Error('片库快照与网站电路不匹配');
 for(const directory of ['dist/admin/release-template','dist/deweb'])await mkdir(directory,{recursive:true});
 const common={bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true,external:['node:*','./sdk.bundle.js']};
@@ -52,7 +52,7 @@ await Promise.all(Object.keys(siteAssets).map(asset=>asset==='index.html'
  :copyFile(asset==='app.js'?'dist/deweb/app.js':'dist/admin/'+asset,templateDirectory+asset)));
 await writeFile(templateDirectory+'site-config.json',JSON.stringify(siteConfig(),null,2));
 const films=catalog?JSON.parse(new TextDecoder().decode(catalog)).films:[];
-const featuredPosters=await writeFeaturedPosters('dist/deweb',films,{enabled:cacheFeaturedPosters});
+const featuredPosters=await writeFeaturedPosters('dist/deweb',films,{enabled:!!catalog&&(!!origin||requestedFeaturedPosters)});
 const html=featuredPosters.length
  ? sourceHtml.replace('<html lang="zh-CN"','<html lang="zh-CN" data-featured-posters="'+featuredPosters.join(' ')+'"')
  : sourceHtml;
