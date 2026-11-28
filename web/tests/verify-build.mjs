@@ -24,6 +24,22 @@ try{
  assert.equal(catalog.relayVersion,2);
  assert.deepEqual(catalog.films.map(item=>item.id),['film']);
  assert.notEqual(build('--circuit','321.2.0','--catalog',file).status,0);
+ const indexed=build('--catalog',file,'--site-url','https://example.com/');
+ assert.equal(indexed.status,0,indexed.stderr);
+ const seoPath=path=>new URL('../dist/deweb/'+path,import.meta.url);
+ const homepage=await readFile(seoPath('index.html'),'utf8');
+ assert.ok(homepage.includes('首个完全去中心化的影视系统'));
+ assert.ok(homepage.includes('property="og:image" content="https://example.com/og.png"'));
+ assert.ok(homepage.includes('<a href="/films/film/">公开影片</a>'));
+ const detail=await readFile(seoPath('films/film/index.html'),'utf8');
+ assert.ok(detail.includes('<link rel="canonical" href="https://example.com/films/film/">'));
+ assert.ok(detail.includes('<h1>公开影片</h1>'));
+ assert.deepEqual(await readdir(seoPath('films/')),['film']);
+ assert.ok((await readFile(seoPath('og.png'))).length>0);
+ assert.ok((await readFile(seoPath('sitemap.xml'),'utf8')).includes('<loc>https://example.com/films/film/</loc>'));
+ assert.ok((await readFile(seoPath('robots.txt'),'utf8')).includes('Sitemap: https://example.com/sitemap.xml'));
+ assert.ok((await readFile(new URL('../dist/admin/admin.html',import.meta.url),'utf8')).includes('noindex'));
+ assert.notEqual(build('--site-url','https://example.com/subpath').status,0);
  console.log('PASS: independent build outputs, optional scoped snapshot, and public-only catalog.');
 }finally{
  const reset=build();

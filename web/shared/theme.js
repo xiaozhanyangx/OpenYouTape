@@ -1,6 +1,11 @@
 const KEY='oyt-theme';
 const root=document.documentElement;
-function preference(){try{return localStorage.getItem(KEY)==='dark'?'dark':'light';}catch{return root.dataset.theme==='dark'?'dark':'light';}}
+function preference(){
+ try{
+  const saved=localStorage.getItem(KEY);
+  return saved==='dark'||saved==='light'?saved:root.dataset.defaultTheme==='dark'?'dark':'light';
+ }catch{return root.dataset.theme==='dark'?'dark':'light';}
+}
 function apply(theme){
  const dark=theme==='dark';
  root.dataset.theme=dark?'dark':'light';

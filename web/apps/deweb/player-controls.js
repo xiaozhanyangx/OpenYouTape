@@ -1,7 +1,7 @@
 import {startRelayPlayback} from '../../shared/relay-playback.js';
 import {sourcesOf,verifiedFile,subtitleText,MAX_SUBTITLE_BYTES} from '../../shared/media.js';
 import {sampleVideo} from '../../shared/catalog.js';
-export function setupPlayback(film,media,status){
+export function setupPlayback(film,media,status,{captionChoice,rememberCaption}={}){
  let closed=false,stopSource,activeId,restore=null;const urls=new Set(),tracks=[];const sources=sourcesOf(film),select=document.querySelector('#quality-select'),captions=document.querySelector('#subtitle-select'),retry=document.querySelector('#retry-playback');
  const onMetadata=()=>{if(!restore)return;const state=restore;restore=null;if(Number.isFinite(media.duration))media.currentTime=Math.min(state.time,Math.max(0,media.duration-.1));media.playbackRate=state.rate;if(!state.paused)media.play().catch(()=>{});};media.addEventListener('loadedmetadata',onMetadata);
  const onStatus=text=>{if(status.textContent!==text)status.textContent=text;};
@@ -39,7 +39,48 @@ export function setupPlayback(film,media,status){
  }
  const onQuality=()=>change(select.value);select?.addEventListener('change',onQuality);if(sources.length)change(sources[0].id,false);else status.textContent='影片尚未配置片源';
  const onRetry=()=>change(activeId);retry.addEventListener('click',onRetry);
- const onCaption=async()=>{for(const t of media.textTracks)t.mode='disabled';const index=Number(captions.value);if(index<0)return;const subtitle=film.subtitles?.[index];if(!subtitle)return;if(subtitle.relay.envelope){captions.value='-1';onStatus('这条字幕等待发布公开版本。');return;}captions.disabled=true;try{let track=tracks[index];if(!track){const bytes=await verifiedFile(subtitle.relay,MAX_SUBTITLE_BYTES);const text=subtitleText(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(closed)return;const url=URL.createObjectURL(new Blob([text],{type:'text/vtt'}));urls.add(url);track=document.createElement('track');track.kind='subtitles';track.label=subtitle.label;track.srclang=subtitle.lang;track.src=url;media.append(track);tracks[index]=track;}if(!closed&&Number(captions.value)===index)track.track.mode='showing';}catch(e){if(!closed){captions.value='-1';status.textContent='字幕加载失败：'+e.message;}}finally{if(!closed)captions.disabled=false;}};
+ const subtitles=film.subtitles??[],captionStatus=document.querySelector('#caption-status');
+ let captionRequest=0;
+ async function onCaption(event){
+  const request=++captionRequest,index=Number(captions.value),subtitle=subtitles[index];
+  for(const track of media.textTracks)track.mode='disabled';
+  captionStatus.textContent='';
+  if(event)rememberCaption?.(subtitle?.lang??null);
+  if(!subtitle)return;
+  if(subtitle.relay.envelope){
+   captions.value='-1';
+   captionStatus.textContent='这条字幕等待发布公开版本。';
+   return;
+  }
+  try{
+   let track=tracks[index];
+   if(!track){
+    const bytes=await verifiedFile(subtitle.relay,MAX_SUBTITLE_BYTES);
+    if(closed||request!==captionRequest)return;
+    const text=subtitleText(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    const url=URL.createObjectURL(new Blob([text],{type:'text/vtt'}));
+    urls.add(url);
+    track=document.createElement('track');
+    track.kind='subtitles';
+    track.label=subtitle.label;
+    track.srclang=subtitle.lang;
+    track.src=url;
+    media.append(track);
+    tracks[index]=track;
+   }
+   track.track.mode='showing';
+  }catch(error){
+   if(closed||request!==captionRequest)return;
+   captions.value='-1';
+   captionStatus.textContent='字幕加载失败：'+error.message;
+  }
+ }
  captions?.addEventListener('change',onCaption);
+ if(captions){
+  const preferred=subtitles.findIndex(subtitle=>subtitle.lang===captionChoice&&!subtitle.relay.envelope);
+  const first=subtitles.findIndex(subtitle=>!subtitle.relay.envelope);
+  captions.value=String(captionChoice===null?-1:preferred>=0?preferred:first);
+  void onCaption();
+ }
  return ()=>{closed=true;resetSource();media.removeEventListener('loadedmetadata',onMetadata);retry.removeEventListener('click',onRetry);select?.removeEventListener('change',onQuality);captions?.removeEventListener('change',onCaption);tracks.forEach(t=>t.remove());urls.forEach(url=>URL.revokeObjectURL(url));};
 }

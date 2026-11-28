@@ -1,3 +1,4 @@
+import {readCatalog} from '../shared/catalog.js';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
@@ -9,6 +10,19 @@ const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try {
  await page.goto('http://127.0.0.1:5173');
  await page.locator('.hero h1').waitFor();
+ assert.doesNotMatch(await page.locator('body').textContent(),/✳/);
+ const shorts=page.locator('.category-section').filter({has:page.getByRole('heading',{name:'短片',exact:true})});
+ assert.equal(await shorts.locator('.film-card').count(),2);
+ await shorts.getByRole('link',{name:'浏览更多 · 短片'}).click();
+ await page.waitForURL(url=>new URLSearchParams(url.hash.split('?')[1]).get('category')==='短片');
+ assert.equal(await page.locator('[data-filter="短片"]').getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('.library-grid .film-card').count(),2);
+ await page.reload();
+ assert.equal(await page.locator('[data-filter="短片"]').getAttribute('aria-pressed'),'true');
+ await page.locator('[data-filter="全部"]').click();
+ assert.equal(new URL(page.url()).hash,'#/library');
+ await page.goto('http://127.0.0.1:5173/#/');
+
  await page.evaluate(()=>document.fonts.ready);
  await mkdir('screenshots',{recursive:true});
  await page.screenshot({path:'screenshots/home-desktop.png',fullPage:true});
@@ -49,6 +63,10 @@ try {
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('oyt-history')).mountains),undefined);
  await page.goto('http://127.0.0.1:5173/#/');
  await page.setViewportSize({width:390,height:844});
+ const nature=page.locator('.category-section').filter({has:page.getByRole('heading',{name:'自然',exact:true})});
+ assert.equal(await nature.locator('.film-card').count(),1);
+ await nature.locator('.film-card').waitFor({state:'visible'});
+
  await search.click();
  assert.ok(await page.locator('#search-panel').evaluate(panel=>panel.getBoundingClientRect().right<=innerWidth));
  await page.locator('header [data-nav=home]').click();
@@ -67,6 +85,25 @@ try {
  await page.goto('http://127.0.0.1:5173/#/library');
  await page.screenshot({path:'screenshots/library-mobile.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Library overflow');
+ const carouselFilms=readCatalog().map((film,index)=>({...film,featured:index<3}));
+ await page.evaluate(films=>localStorage.setItem('oyt-catalog-v1',JSON.stringify(films)),carouselFilms);
+ await page.clock.install();
+ await page.goto('http://127.0.0.1:5173/#/');
+ await page.locator('.hero h1').waitFor();
+ assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[0].title);
+ await page.mouse.move(0,0);
+ await page.clock.fastForward(7100);
+ assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[1].title);
+ await page.getByRole('button',{name:'下一部精选'}).click();
+ assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[2].title);
+ await page.getByRole('button',{name:'下一部精选'}).click();
+ assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[0].title);
+ await page.getByRole('button',{name:'暂停精选幻灯片'}).click();
+ await page.getByRole('button',{name:'播放精选幻灯片'}).waitFor();
+ await page.mouse.move(0,0);
+ await page.evaluate(()=>document.activeElement.blur());
+ await page.clock.fastForward(14000);
+ assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[0].title);
  assert.deepEqual(errors,[],'Browser errors');
  console.log('PASS: search, filters, collection persistence, detail, player progress, mobile layout; no browser exceptions.');
 } finally {await browser.close();}

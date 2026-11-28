@@ -11,16 +11,24 @@ import {encryptedRefs} from '../../shared/media.js';
 import {localFileKey} from '../../shared/file-keys.js';
 import {filmKeysFromLink} from './private-keys.js';
 import {filmsView,resourceItem,filmStatusLabels as labels,filmTypes as typesOf} from './films-view.js';
-import {icon,mark} from './login-view.js';
+import {icon} from './login-view.js';
+import {brandMark} from '../../shared/brand.js';
+import {createBulkEditor} from './bulk-editor.js';
 const root=document.querySelector('#admin-app'),editor=document.querySelector('#editor'),form=document.querySelector('#film-form');
-document.querySelector('.sidebar-mark').innerHTML=mark;
+document.querySelector('.sidebar-mark').innerHTML=brandMark;
 for(const element of document.querySelectorAll('[data-sidebar-icon]'))element.innerHTML=icon(element.dataset.sidebarIcon);
+for(const element of editor.querySelectorAll('[data-editor-icon]'))element.innerHTML=icon(element.dataset.editorIcon);
+editor.querySelector('.editor-outline').addEventListener('click',event=>{
+ const button=event.target.closest('[data-editor-section]');
+ if(button)focusEditorSection(button.dataset.editorSection);
+});
 let films=readCatalog(),tab='overview',search='',status='all',categoryFilter='',yearFilter='',editing=null,editingTypes=[];
 let activeEditorRoute='',editorVisit=0,editorReturn='films';
 let catalogCircuit='',catalogVisit=0,catalogLoad=null,siteLoading=false;
 const openResources=new Set();
 const uploadLabels={video:'上传视频',poster:'上传海报',subtitle:'上传字幕'};
-let videoProbe,fieldProbe,mediaMigration,activeUpload;
+const queuedUploads=[];
+let videoProbe,fieldProbe,mediaMigration,activeUpload,bulkEditor,deletingFilm=false;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const allTypes=()=>[...new Set([...types,...films.flatMap(typesOf)])];
 const time=s=>new Date(s).toLocaleDateString('zh-CN');
@@ -31,6 +39,7 @@ function previewLink(){return catalogCircuit?`index.html?circuit=${encodeURIComp
 async function selectCatalog(circuit='',{load,signal}={}){
  const visit=++catalogVisit;
  if(circuit!==catalogCircuit){
+  bulkEditor=null;
   dismissEditor();
   const dialog=document.querySelector('#confirm-dialog');
   if(dialog.open)dialog.close('');
@@ -76,6 +85,7 @@ function publicationPage(area){return `<div class="release-workspace" id="public
 function readRoute(){
  const requested=location.hash.slice(1)||'overview';
  const route=['resources','publish','catalog'].includes(requested)?'films':requested==='deweb'?'website':requested;
+ if(route==='films/bulk')return {tab:'films',bulk:true};
  const match=/^films\/(new|edit\/([a-z0-9-]{1,64}))(?:\/(info|video|poster|subtitle))?$/.exec(route);
  return match?{tab:'films',editorKey:match[1],filmId:match[2],section:match[3]}:{tab:route};
 }
@@ -95,6 +105,20 @@ function dismissEditor(){
  renderLegacyMedia(null);
 }
 
+function makeBulkEditor(){
+ const circuit=catalogCircuit;
+ return createBulkEditor({
+  getSession:()=>circuit&&circuit===catalogCircuit&&!catalogLoad?integration?.uploadSignal():null,
+  canStart:()=>!deletingFilm&&!mediaMigration&&!activeUpload&&!queuedUploads.length,
+  getFilmCount:()=>films.length,
+  upload:options=>integration.uploadFilmAsset(options),
+  saveFilm:(film,session)=>circuit===catalogCircuit&&integration.uploadSignal()===session&&save([...films,film]),
+  publish:(session,feedback)=>integration.publishBatchCatalog(session,feedback),
+  readDuration:readVideoMinutes,
+  onStateChange:syncUploadControls,
+ });
+}
+
 function render({followEditorLink=false}={}){
  posterCleanup();
  const route=readRoute();
@@ -109,6 +133,14 @@ function render({followEditorLink=false}={}){
   dismissEditor();
   const {error}=catalogLoad;
   root.innerHTML=`<section class="admin-panel admin-empty" aria-live="polite"><h2>${error?'片库暂时无法读取':'正在读取容器片库…'}</h2><p>${esc(catalogCircuit)}</p>${error?`<p>${esc(error)}</p><button class="button glass" data-integrate="reload-catalog">重新读取片库</button>`:'<p>正在核验 TapeRelay 上已发布的片库。</p>'}</section>`;
+ }else if(route.bulk){
+  dismissEditor();
+  bulkEditor??=makeBulkEditor();
+  if(!root.contains(bulkEditor.element)){
+   root.replaceChildren(bulkEditor.element);
+   bulkEditor.element.querySelector('h1').focus({preventScroll:true});
+   window.scrollTo(0,0);
+  }
  }else if(route.editorKey&&(!route.filmId||film)){
   if(!root.contains(editor))root.replaceChildren(editor);
   editor.hidden=false;
@@ -197,25 +229,32 @@ function syncPosterSelection(){
 function viewingUpload(upload){
  return !!activeEditorRoute&&upload.filmId===editing&&upload.circuit===catalogCircuit;
 }
+function editorUpload(kind){
+ if(activeUpload?.kind===kind&&viewingUpload(activeUpload))return activeUpload;
+ return queuedUploads.find(upload=>upload.kind===kind&&viewingUpload(upload));
+}
 function syncUploadControls(){
- const visibleUpload=activeUpload&&viewingUpload(activeUpload)?activeUpload:null;
- const busy=!!activeUpload||!!mediaMigration;
+ const blockedKinds=new Set();
  for(const [kind,label] of Object.entries(uploadLabels)){
-  const uploading=visibleUpload?.kind===kind;
+  const upload=editorUpload(kind);
+  if(upload)blockedKinds.add(kind);
+  const running=upload&&upload===activeUpload;
   const file=editor.querySelector('#resource-'+kind+'-file');
   const button=editor.querySelector('[data-upload-resource='+kind+']');
-  file.disabled=uploading;
-  button.disabled=busy||(kind==='poster'&&!file.files.length);
-  button.textContent=uploading?'上传中…':label;
+  file.disabled=!!upload;
+  button.disabled=!!upload||!!mediaMigration||!!bulkEditor?.running||(kind==='poster'&&!file.files.length);
+  button.textContent=running?'上传中…':upload?'排队中…':label;
   const wrapper=editor.querySelector('#'+kind+'-resource-progress');
-  wrapper.hidden=!uploading;
-  if(uploading&&wrapper.firstChild!==visibleUpload.display)wrapper.replaceChildren(visibleUpload.display);
-  if(!uploading&&wrapper.firstChild)wrapper.replaceChildren();
+  wrapper.hidden=!upload;
+  if(upload){
+   if(!running)uploadStatus(upload,`已加入队列，前面还有 ${queuedUploads.indexOf(upload)+Number(!!activeUpload)} 项。`);
+   if(wrapper.firstChild!==upload.display)wrapper.replaceChildren(upload.display);
+  }else if(wrapper.firstChild)wrapper.replaceChildren();
  }
- editor.querySelector('#resource-video-quality').disabled=visibleUpload?.kind==='video';
- editor.querySelector('#resource-subtitle-language').disabled=visibleUpload?.kind==='subtitle';
- editor.querySelector('[data-clear-poster]').disabled=visibleUpload?.kind==='poster';
- editor.querySelector('#legacy-media-form button').disabled=busy||!integration?.ready();
+ editor.querySelector('#resource-video-quality').disabled=blockedKinds.has('video');
+ editor.querySelector('#resource-subtitle-language').disabled=blockedKinds.has('subtitle');
+ editor.querySelector('[data-clear-poster]').disabled=blockedKinds.has('poster');
+ editor.querySelector('#legacy-media-form button').disabled=!!mediaMigration||!!activeUpload||!!queuedUploads.length||!!bulkEditor?.running||!integration?.ready();
 }
 
 function uploadStatus(upload,message){
@@ -224,8 +263,8 @@ function uploadStatus(upload,message){
 }
 
 function showUploadProgress(upload,{server,done,total}){
- if(activeUpload!==upload||upload.abort.signal.aborted||!Number.isFinite(done)||!Number.isFinite(total)||total<=0)return;
- uploadStatus(upload,'正在上传到存储节点…');
+ if(activeUpload!==upload||upload.signal.aborted||!Number.isFinite(done)||!Number.isFinite(total)||total<=0)return;
+ uploadStatus(upload,upload.nodeLimit===1?'正在轮流上传到两个节点…':'正在上传到存储节点…');
  let lane=upload.nodes.get(server);
  if(!lane){
   const row=document.createElement('div');
@@ -246,6 +285,7 @@ function showUploadProgress(upload,{server,done,total}){
 }
 
 function readVideoMinutes(file,signal){
+ if(signal.aborted)return Promise.resolve(null);
  return new Promise(resolve=>{
   const video=document.createElement('video');
   const url=URL.createObjectURL(file);
@@ -348,7 +388,7 @@ function renderLegacyMedia(film){
 editor.querySelector('#legacy-media-form').addEventListener('submit',async event=>{
  event.preventDefault();
  const film=films.find(item=>item.id===editing);
- if(!film||!integration?.ready()||mediaMigration||activeUpload)return;
+ if(!film||!integration?.ready()||mediaMigration||activeUpload||queuedUploads.length||bulkEditor?.running||deletingFilm)return;
  const input=editor.querySelector('#legacy-media-url');
  const status=editor.querySelector('#legacy-media-status');
  const request=new AbortController();
@@ -407,18 +447,16 @@ function previewVideo({immediate=false}={}){
  videoObserver=observer;
  observer.observe(box);
 }
-function renderEditorResources(){
+function renderEditorResources({preserveUploadStatus=false}={}){
  const film=films.find(item=>item.id===editing);
  const resources=film?resourceEntries(film):[];
- const current=activeUpload&&viewingUpload(activeUpload);
  renderLegacyMedia(film);
  for(const [kind,empty] of [['video','暂无视频资源'],['poster',''],['subtitle','暂无字幕资源']]){
   const list=document.querySelector('#'+kind+'-resource-list');
   const entries=resources.filter(entry=>entry.kind===kind);
   list.innerHTML=entries.length?entries.map(entry=>resourceItem(film,entry)).join(''):empty?'<p class="field-note">'+empty+'</p>':'';
-  editor.querySelector('#'+kind+'-resource-status').textContent=current&&activeUpload.kind===kind
-   ?activeUpload.message
-   :activeUpload&&!current?'另一部影片正在上传，请稍候。':integration?.ready()?'':'连接钱包后即可上传。';
+  const upload=editorUpload(kind);
+  if(upload||!preserveUploadStatus)editor.querySelector('#'+kind+'-resource-status').textContent=upload?.message??(integration?.ready()?'':'连接钱包后即可上传。');
  }
  if(resources.some(entry=>entry.ref))document.querySelector('#video-resource-list').insertAdjacentHTML('beforeend','<p class="field-note"><button type="button" class="text-link" data-integrate="check-assets" data-film="'+esc(film.id)+'">检查并补齐副本</button></p>');
  syncPosterSelection();
@@ -434,6 +472,7 @@ function openEditor(id,section){
 
 function populateEditor(existing){
  editing=existing?.id||null;
+ editor.querySelector('[data-open-bulk]').hidden=!!existing;
  form.reset();
  form.querySelectorAll('input[type="file"]').forEach(input=>{input.value='';});
  document.querySelector('#form-error').textContent='';
@@ -483,6 +522,7 @@ function saveEditorInfo(){
    history.replaceState(history.state,'','#films/'+activeEditorRoute);
    form.elements.id.readOnly=true;
    editor.querySelector('#editor-title').textContent='编辑影片';
+   editor.querySelector('[data-open-bulk]').hidden=true;
    renderEditorResources();
   }
   const title=editor.querySelector('#editor-film-name');
@@ -509,6 +549,24 @@ async function confirmChange({title,message,action}){
  return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='yes'),{once:true}));
 }
 
+async function deleteEditorFilm(id,button){
+ if(deletingFilm||mediaMigration||activeUpload||queuedUploads.length||bulkEditor?.running){toast('请等待当前资源操作完成后再删除。');return;}
+ const visit=catalogVisit,film=films.find(item=>item.id===id);
+ if(!film)return;
+ const hasRemote=integration?.ready()||resourceEntries(film).some(entry=>entry.ref);
+ const message=hasRemote
+  ? `将删除《${film.title}》并从公开片库移除。TapeRelay 上这部影片专用的资源将释放，请在钱包确认。`
+  : `「${film.title}」将从本地片库删除。`;
+ if(!await confirmChange({title:'删除影片？',message,action:'删除影片'})||visit!==catalogVisit||films.find(item=>item.id===id)!==film)return;
+ deletingFilm=true;
+ button.disabled=true;
+ try{
+  const result=await integration.deleteFilm(film,toast);
+  toast(result.kept?'影片已删除，其他文件共用的对象已保留。':'影片已删除');
+ }catch(error){toast(error.message||'删除未完成，请重试。');}
+ finally{deletingFilm=false;button.disabled=false;}
+}
+
 async function removeFilmResource(filmId,key){
  const film=films.find(item=>item.id===filmId);
  const entry=film&&resourceEntries(film).find(item=>item.key===key);
@@ -528,12 +586,12 @@ async function removeFilmResource(filmId,key){
  }
  toast(`已移除${entry.label}，更新片库后同步到观众端`);
 }
-async function uploadEditorResource(kind){
- if(mediaMigration||activeUpload)return;
- const visit=editorVisit;
+function enqueueEditorUpload(kind){
+ if(deletingFilm||mediaMigration||bulkEditor?.running||editorUpload(kind))return;
  const note=editor.querySelector('#'+kind+'-resource-status');
  const input=editor.querySelector('#resource-'+kind+'-file'),file=input.files[0];
- if(!integration?.ready()){note.textContent='需在顶部登录钱包后才能上传。';return;}
+ const session=integration?.uploadSignal();
+ if(!session||session.aborted){note.textContent='需在顶部登录钱包后才能上传。';return;}
  if(!file){note.textContent='请先选择资源文件';return;}
  const film=editing?films.find(item=>item.id===editing):saveEditorInfo();
  if(!film)return;
@@ -547,28 +605,68 @@ async function uploadEditorResource(kind){
  const cancel=document.createElement('button'),abort=new AbortController();
  bars.className='resource-progress-bars';
  waiting.setAttribute('aria-label','正在准备上传');
- bars.append(waiting);
  cancel.type='button';
  cancel.className='resource-upload-cancel';
- cancel.textContent='取消上传';
+ cancel.textContent='移出队列';
  display.append(bars,cancel);
- const upload={kind,filmId:film.id,circuit:catalogCircuit,note,display,bars,waiting,abort,nodes:new Map(),message:''};
+ const upload={kind,filmId:film.id,circuit:catalogCircuit,visit:editorVisit,input,file,quality,language,label,original,probe:original?videoProbe:null,
+  durationField,previousDuration,note,display,bars,waiting,cancel,signal:AbortSignal.any([session,abort.signal]),nodes:new Map(),message:''};
  cancel.addEventListener('click',()=>{
-  if(activeUpload!==upload||abort.signal.aborted)return;
-  cancel.disabled=true;
-  uploadStatus(upload,'正在停止上传…');
-  abort.abort(new Error('已取消上传。重试时会复用节点已保存的分片。'));
+  if(activeUpload===upload){
+   cancel.disabled=true;
+   uploadStatus(upload,'正在停止上传…');
+   abort.abort(new Error('已取消上传。重试时会复用节点已保存的分片。'));
+   return;
+  }
+  const index=queuedUploads.indexOf(upload);
+  if(index<0)return;
+  queuedUploads.splice(index,1);
+  uploadStatus(upload,'已移出上传队列。');
+  syncUploadControls();
  });
- activeUpload=upload;
+ queuedUploads.push(upload);
+ syncUploadControls();
+ void drainEditorUploads();
+}
+
+async function drainEditorUploads(){
+ if(activeUpload)return;
+ while(queuedUploads.length){
+  const upload=queuedUploads.shift();
+  activeUpload=upload;
+  try{
+   await runEditorUpload(upload);
+  }finally{
+   activeUpload=null;
+  }
+ }
+ syncUploadControls();
+}
+
+async function runEditorUpload(upload){
+ const {kind,filmId,circuit,visit,input,file,quality,language,label,original,probe,durationField,previousDuration,signal,bars,waiting,cancel}=upload;
+ cancel.textContent='取消上传';
+ bars.append(waiting);
  uploadStatus(upload,original?'正在准备上传原始片源…':'正在准备上传…');
  syncUploadControls();
  let feedback='';
  try{
-  const duration=original?await abortable(videoProbe?.result,abort.signal):null;
-  if(visit!==editorVisit)return;
+  signal.throwIfAborted();
+  if(circuit!==catalogCircuit)throw new Error('片库已切换，已停止此上传任务。');
+  if(!films.some(item=>item.id===filmId))throw new Error('影片已被删除，已停止此上传任务。');
+  let duration=original&&probe?await abortable(probe.result,signal):null;
+  if(original&&(!probe||probe.abort.signal.aborted)){
+   signal.throwIfAborted();
+   duration=await readVideoMinutes(file,signal);
+  }
+  signal.throwIfAborted();
   uploadStatus(upload,'正在计算哈希并公开上传…');
-  const {checks}=await integration.uploadResource({filmId:film.id,kind,file,quality,language,label,duration,signal:abort.signal,
+  const {checks}=await integration.uploadResource({filmId,kind,file,quality,language,label,duration,signal,
    onProgress:progress=>showUploadProgress(upload,progress),
+   onModeChange:limit=>{
+    upload.nodeLimit=limit;
+    uploadStatus(upload,limit===1?'双节点上传较慢，已切换为轮流上传。':'上传恢复稳定，正在尝试双节点并发。');
+   },
    onStalled:servers=>uploadStatus(upload,`${servers} 长时间未返回进度，正在结束本轮传输…`),
    onChecking:()=>{
     waiting.setAttribute('aria-label','正在核对节点副本');
@@ -579,7 +677,7 @@ async function uploadEditorResource(kind){
    if(visit===editorVisit)input.value='';
    if(kind==='poster')showPoster();
    if(original){
-    probeOriginalVideo();
+    if(visit===editorVisit)probeOriginalVideo();
     if(visit===editorVisit&&duration!=null&&durationField.value===previousDuration)durationField.value=duration;
     previewVideo();
    }
@@ -590,13 +688,9 @@ async function uploadEditorResource(kind){
   feedback=outcome+(original?durationNote:'');
  }catch(error){
   feedback=error.message||'上传失败';
- }finally{
-  activeUpload=null;
-  if(activeEditorRoute){
-   renderEditorResources();
-   if(feedback&&viewingUpload(upload))note.textContent=feedback;
-  }
  }
+ uploadStatus(upload,feedback);
+ if(viewingUpload(upload))renderEditorResources({preserveUploadStatus:true});
 }
 editor.addEventListener('change',event=>{
  const input=event.target;
@@ -604,7 +698,7 @@ editor.addEventListener('change',event=>{
  if(input.id==='resource-video-file'||input.id==='resource-video-quality')probeOriginalVideo();
  if(input.id==='duration-video-file')void readDurationField(input);
 });
-document.addEventListener('click',async e=>{const el=e.target.closest('button');if(!el)return;if(el.hasAttribute('data-retry-preview')){previewVideo({immediate:true});return;}if(el.dataset.removeType!==undefined){editingTypes.splice(Number(el.dataset.removeType),1);renderTypePicker();return;}if(el.id==='type-add'){addType(document.querySelector('#type-input').value);document.querySelector('#type-input').value='';return;}if(el.dataset.removeResource!==undefined){await removeFilmResource(el.dataset.resourceFilm,el.dataset.removeResource);return;}if(el.hasAttribute('data-read-duration')){editor.querySelector('#duration-video-file').click();return;}if(el.hasAttribute('data-clear-poster')){editor.querySelector('#resource-poster-file').value='';syncPosterSelection();syncUploadControls();showPoster();return;}if(el.dataset.uploadResource){await uploadEditorResource(el.dataset.uploadResource);return;}if(el.hasAttribute('data-close')){leaveEditor();return;}if(el.dataset.edit){openEditor(el.dataset.edit);return;}if(el.dataset.manageFilmResources){openEditor(el.dataset.manageFilmResources,'video');return;}if(el.dataset.toggle){const f=films.find(f=>f.id===el.dataset.toggle);if(f&&save(films.map(x=>x===f?{...x,status:x.status==='published'?'offline':'published',updatedAt:new Date().toISOString()}:x)))toast('已更新本地上架状态');return;}if(el.dataset.delete){const visit=catalogVisit,f=films.find(f=>f.id===el.dataset.delete);if(f&&await confirmChange({title:"删除影片？",message:`「${f.title}」将从本地片库删除。`,action:"删除影片"})&&visit===catalogVisit&&save(films.filter(x=>x.id!==f.id)))toast('影片已删除');return;}if(el.dataset.status){status=el.dataset.status;render();root.querySelector('[data-status="'+status+'"]')?.focus();return;}const action=el.dataset.action;if(action==='reset-filters'){search='';status='all';categoryFilter='';yearFilter='';render();document.querySelector('#admin-search')?.focus();return;}if(action==='new')openEditor();if(action==='export'){const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,films},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='youtape-catalog.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('片库已导出');}if(action==='import')document.querySelector('#import-file').click();});
+document.addEventListener('click',async e=>{const el=e.target.closest('button');if(!el)return;if(el.hasAttribute('data-retry-preview')){previewVideo({immediate:true});return;}if(el.dataset.removeType!==undefined){editingTypes.splice(Number(el.dataset.removeType),1);renderTypePicker();return;}if(el.id==='type-add'){addType(document.querySelector('#type-input').value);document.querySelector('#type-input').value='';return;}if(el.dataset.removeResource!==undefined){await removeFilmResource(el.dataset.resourceFilm,el.dataset.removeResource);return;}if(el.hasAttribute('data-read-duration')){editor.querySelector('#duration-video-file').click();return;}if(el.hasAttribute('data-clear-poster')){editor.querySelector('#resource-poster-file').value='';syncPosterSelection();syncUploadControls();showPoster();return;}if(el.dataset.uploadResource){enqueueEditorUpload(el.dataset.uploadResource);return;}if(el.hasAttribute('data-close')){leaveEditor();return;}if(el.dataset.edit){openEditor(el.dataset.edit);return;}if(el.dataset.manageFilmResources){openEditor(el.dataset.manageFilmResources,'video');return;}if(el.dataset.toggle){const f=films.find(f=>f.id===el.dataset.toggle);if(f&&save(films.map(x=>x===f?{...x,status:x.status==='published'?'offline':'published',updatedAt:new Date().toISOString()}:x)))toast('已更新本地上架状态');return;}if(el.dataset.delete){await deleteEditorFilm(el.dataset.delete,el);return;}if(el.dataset.status){status=el.dataset.status;render();root.querySelector('[data-status="'+status+'"]')?.focus();return;}const action=el.dataset.action;if(action==='reset-filters'){search='';status='all';categoryFilter='';yearFilter='';render();document.querySelector('#admin-search')?.focus();return;}if(action==='new')openEditor();if(action==='export'){const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,films},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='youtape-catalog.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('片库已导出');}if(action==='import')document.querySelector('#import-file').click();});
 root.addEventListener('click',event=>{
  const link=event.target.closest('[data-edit-film-link]');
  if(!link||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.button!==0)return;
@@ -619,4 +713,4 @@ document.addEventListener('submit',e=>{const rename=e.target.closest('.rename-fo
 document.addEventListener('input',e=>{if(e.target.id==='admin-search'){search=e.target.value;const caret=e.target.selectionStart;render();const input=document.querySelector('#admin-search');input.focus();try{input.setSelectionRange(caret,caret);}catch{}}});
 document.addEventListener('change',e=>{if(e.target.id==='admin-category'){categoryFilter=e.target.value;render();document.querySelector('#admin-category').focus();}if(e.target.id==='admin-year'){yearFilter=e.target.value;render();document.querySelector('#admin-year').focus();}if(e.target.id==='type-select'){addType(e.target.value);e.target.value='';}});document.addEventListener('keydown',e=>{if(e.target.id==='type-input'&&e.key==='Enter'){e.preventDefault();addType(e.target.value);e.target.value='';}});
 document.querySelector('#import-file').addEventListener('change',async e=>{const file=e.target.files[0],visit=catalogVisit;if(!file||catalogLoad)return;try{if(file.size>2*1024*1024)throw new Error('文件不能大于 2 MB');const data=JSON.parse(await file.text());if(visit!==catalogVisit)return;const incoming=validateCatalog(Array.isArray(data)?data:data.films);const merged=new Map(films.map(f=>[f.id,f]));incoming.forEach(f=>merged.set(f.id,f));if(save([...merged.values()]))toast(`已合并 ${incoming.length} 部影片`);}catch(err){toast('导入失败：'+err.message);}finally{e.target.value='';}});
-window.addEventListener('hashchange',()=>{if(!activeEditorRoute&&!readRoute().editorKey){search='';status='all';categoryFilter='';yearFilter='';}render({followEditorLink:true});});window.addEventListener('storage',e=>{if(e.key===catalogKey(catalogCircuit)&&!catalogLoad){films=readCatalog(catalogCircuit);render();}});let integration;render();integration=setupIntegration({getFilms:()=>films,save,selectCatalog,catalogReady:()=>!catalogLoad,siteLoading:()=>siteLoading,confirmChange});
+window.addEventListener('hashchange',()=>{if(!activeEditorRoute&&!readRoute().editorKey){search='';status='all';categoryFilter='';yearFilter='';}render({followEditorLink:true});});window.addEventListener('storage',e=>{if(e.key===catalogKey(catalogCircuit)&&!catalogLoad){films=readCatalog(catalogCircuit);render();}});let integration;render();integration=setupIntegration({getFilms:()=>films,save,selectCatalog,catalogReady:()=>!catalogLoad,siteLoading:()=>siteLoading,confirmChange,batchRunning:()=>!!bulkEditor?.running});

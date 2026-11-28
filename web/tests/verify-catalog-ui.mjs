@@ -31,7 +31,23 @@ export const createStoreClient=()=>({
  release:async(server,auth,objects)=>localStorage.setItem('test-release:'+server,JSON.stringify(objects)),
 });
 export const createTapeStore=({account})=>({
- upload:async bytes=>{if(bytes instanceof File)return {manifest:'c'.repeat(64),settled:Promise.resolve()};const content=new TextDecoder().decode(bytes);localStorage.setItem('test-catalog-bytes',content);return {manifest:(JSON.parse(content).site?'d':'a').repeat(64),settled:Promise.resolve()};},
+ upload:async (bytes,{onProgress,signal}={})=>{
+  if(bytes instanceof File){
+   if(window.testUploadOrder){
+    window.testUploadOrder.push(bytes.name);
+    if(bytes.name==='batch-poster.png'&&window.failBatchPoster)throw new Error('模拟海报上传失败');
+    if(bytes.name==='queued.mp4'){
+     onProgress({server:servers[0],done:1,total:2});
+     await new Promise((resolve,reject)=>{
+      window.finishTestUpload=resolve;
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+     });
+    }
+   }
+   return {manifest:'c'.repeat(64),settled:Promise.resolve()};
+  }
+  const content=new TextDecoder().decode(bytes);localStorage.setItem('test-catalog-bytes',content);return {manifest:(JSON.parse(content).site?'d':'a').repeat(64),settled:Promise.resolve()};
+ },
  check:async()=>({servers:Object.fromEntries(servers.map(server=>[server,{ok:true,missing:0}]))}),
  usage:async()=>({[servers[0]]:{storedBytes:account==='${firstAccount}'?1073741824:0,quota:{storageBytes:5368709120}},[servers[1]]:localStorage.getItem('test-node-recovered')?{storedBytes:0,quota:{storageBytes:0}}:{error:'unreachable'}}),
 });
@@ -128,6 +144,19 @@ try{
  await storage.getByText('不限',{exact:true}).first().waitFor();
  const uploadNodes=page.getByRole('group',{name:'选择上传节点'});
  assert.equal(await uploadNodes.locator('input:checked').count(),2);
+ const saveNodes=page.getByRole('button',{name:'保存上传设置'});
+ assert.equal(await page.locator('#storage-upload-count').innerText(),'已选 2 / 2 台');
+ assert.equal(await saveNodes.isDisabled(),true);
+ await uploadNodes.getByRole('checkbox',{name:'a.example.com:443'}).uncheck();
+ await uploadNodes.getByRole('checkbox',{name:'b.example.com:443'}).uncheck();
+ assert.equal(await saveNodes.isDisabled(),true);
+ assert.equal(await page.locator('[data-upload-selection-state]').innerText(),'请至少选择一台节点。');
+ await uploadNodes.getByRole('checkbox',{name:'a.example.com:443'}).check();
+ await storage.getByRole('button',{name:'刷新用量'}).click();
+ await storage.getByRole('button',{name:'刷新用量'}).waitFor();
+ assert.equal(await uploadNodes.locator('input:checked').count(),1,'Refreshing usage preserves an unsaved selection');
+ await uploadNodes.getByRole('checkbox',{name:'b.example.com:443'}).check();
+
  await uploadNodes.getByRole('checkbox',{name:'b.example.com:443'}).uncheck();
  await page.getByRole('button',{name:'保存上传设置'}).click();
  await page.getByText('已保存 1 个上传节点。',{exact:true}).waitFor();
@@ -239,6 +268,72 @@ try{
  await page.locator('[data-tab=films]').click();
  await page.locator('main').getByText(newest.title,{exact:true}).waitFor();
 
+ await page.evaluate(()=>{window.testUploadOrder=[];location.hash='films/edit/visible';});
+ await page.locator('#resource-video-quality').selectOption('720p');
+ await page.locator('#resource-video-file').setInputFiles({name:'queued.mp4',mimeType:'video/mp4',buffer:Buffer.from('test')});
+ await page.locator('[data-upload-resource=video]').click();
+ await page.locator('#video-resource-progress progress[value="1"]').waitFor();
+ assert.equal(await page.locator('[data-upload-resource=video]').isDisabled(),true);
+ await page.locator('#resource-poster-file').setInputFiles({name:'poster.png',mimeType:'image/png',buffer:logoPng});
+ await page.locator('[data-upload-resource=poster]').click();
+ await page.locator('#resource-subtitle-file').setInputFiles({name:'captions.vtt',mimeType:'text/vtt',buffer:Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nTest\n')});
+ await page.locator('[data-upload-resource=subtitle]').click();
+ assert.match(await page.locator('#poster-resource-status').innerText(),/还有 1 项/);
+ assert.match(await page.locator('#subtitle-resource-status').innerText(),/还有 2 项/);
+ assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['queued.mp4']);
+ await page.locator('#subtitle-resource-progress').getByRole('button',{name:'移出队列'}).click();
+ assert.equal(await page.locator('[data-upload-resource=subtitle]').isEnabled(),true);
+ await page.locator('[data-upload-resource=subtitle]').click();
+ await page.evaluate(()=>window.finishTestUpload());
+ await page.locator('#subtitle-resource-status').getByText('公开上传完成',{exact:false}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['queued.mp4','poster.png','captions.vtt']);
+ const edited=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).find(film=>film.id==='visible'),scopeKey);
+ assert.equal(edited.sources[0].id,'720p');
+ assert.ok(edited.posterRelay);
+ assert.equal(edited.subtitles[0].lang,'zh-CN');
+
+ await page.locator('[data-tab=films]').click();
+ await page.getByRole('link',{name:'批量新增',exact:true}).click();
+ await page.getByRole('heading',{name:'批量新增影片',exact:true}).waitFor();
+ await page.getByRole('button',{name:'添加一行'}).click();
+ const batch=page.locator('.bulk-table tbody tr');
+ await batch.nth(0).getByRole('textbox',{name:'第 1 行片名'}).fill('批量第一部');
+ await batch.nth(0).locator('[data-file=video]').setInputFiles({name:'queued.mp4',mimeType:'video/mp4',buffer:Buffer.from('test')});
+ await batch.nth(0).locator('[data-file=poster]').setInputFiles({name:'batch-poster.png',mimeType:'image/png',buffer:logoPng});
+ await batch.nth(1).getByRole('textbox',{name:'第 2 行片名'}).fill('批量第二部');
+ await batch.nth(1).locator('[data-file=video]').setInputFiles({name:'batch-two.mp4',mimeType:'video/mp4',buffer:Buffer.from('test')});
+ await batch.nth(1).locator('[data-file=subtitle]').setInputFiles({name:'batch-captions.vtt',mimeType:'text/vtt',buffer:Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nTest\n')});
+ await batch.nth(1).getByRole('combobox',{name:'字幕语言'}).selectOption('en');
+ await page.evaluate(()=>{window.testUploadOrder=[];window.finishTestUpload=null;window.failBatchPoster=true;});
+ await page.getByRole('button',{name:'批量上传',exact:true}).click();
+ await page.waitForFunction(()=>!!window.finishTestUpload);
+ assert.equal(await batch.nth(1).locator('.bulk-row-status').innerText(),'排队中');
+ assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['queued.mp4']);
+ await page.evaluate(()=>window.finishTestUpload());
+ await page.locator('.bulk-summary').getByText('1 行失败',{exact:false}).waitFor();
+ assert.match(await batch.nth(0).locator('.bulk-row-status').innerText(),/模拟海报上传失败/);
+ const publishedTitles=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('test-catalog-bytes')).films.map(film=>film.title));
+ assert.ok((await publishedTitles()).includes('批量第二部'));
+ assert.ok(!(await publishedTitles()).includes('批量第一部'));
+ await page.evaluate(()=>{window.testUploadOrder=[];window.failBatchPoster=false;localStorage.setItem('test-pull-unavailable','1');});
+ await page.getByRole('button',{name:'批量上传',exact:true}).click();
+ await page.locator('.bulk-summary').getByText('已保存的影片可重试更新片库',{exact:false}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['batch-poster.png'],'Retry reuses completed files and skips published rows');
+ await page.evaluate(()=>{window.testUploadOrder=[];localStorage.removeItem('test-pull-unavailable');});
+ await page.getByRole('button',{name:'继续上传并更新片库',exact:true}).click();
+ await page.locator('.bulk-summary').getByText('片库已更新。',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),[],'Retrying publication never reuploads completed assets');
+ for(const name of ['批量第一部','批量第二部'])assert.equal((await publishedTitles()).filter(title=>title===name).length,1);
+
+ await page.locator('[data-tab=films]').click();
+ const remove=page.getByRole('button',{name:'删除签名更新的影片',exact:true});
+ await remove.click();
+ await page.getByRole('dialog').getByRole('button',{name:'删除影片',exact:true}).click();
+ await page.getByRole('status').getByText('影片已删除，其他文件共用的对象已保留。',{exact:true}).waitFor();
+ assert.ok(!(await publishedTitles()).includes('签名更新的影片'),'Deleting a published film updates the public catalog');
+ assert.ok((await publishedTitles()).includes('批量第二部'),'Deleting one film preserves other online releases');
+ assert.equal(await remove.count(),0);
+
  await lock();await page.locator('[data-integrate=offline]').click();
  assert.equal(await page.locator('#admin-session summary').innerText(),'离线模式');
  await page.locator('#admin-session summary').click();
@@ -246,5 +341,5 @@ try{
  await page.locator('main').getByText(legacyFilm.title,{exact:true}).waitFor();
  assert.doesNotMatch(await page.locator('main').innerText(),/PRIVATE_DRAFT_MARKER|另一个容器/);
  assert.deepEqual(errors,[]);
- console.log('PASS: catalog tools, site branding, scoped node usage, first-login recovery, explicit pull, and DeWEB publishing (mock nodes, no real transactions).');
+ console.log('PASS: catalog tools, site branding, scoped node usage, first-login recovery, explicit pull, upload queue, batch upload and retry, and DeWEB publishing (mock nodes, no real transactions).');
 }finally{await browser.close();}

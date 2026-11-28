@@ -1,0 +1,2 @@
+// A strip of film turning into a play symbol.
+export const brandMark=`<svg class="youtape-mark" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><rect x="1" y="1" width="38" height="38" rx="11" fill="currentColor"/><path d="M8.5 13.5h3m-3 6.5h3m-3 6.5h3" fill="none" stroke="#fff" stroke-opacity=".58" stroke-width="2" stroke-linecap="round"/><path d="M17 11.4a1.4 1.4 0 0 1 2.14-1.2l13 8.6a1.44 1.44 0 0 1 0 2.4l-13 8.6A1.4 1.4 0 0 1 17 28.6Z" fill="#fff"/></svg>`;

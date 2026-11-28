@@ -5,6 +5,7 @@ import {chromium} from '@playwright/test';
 import {subtitleText,sourcesOf} from '../shared/media.js';
 import {validateCatalog,publicCatalog} from '../shared/catalog.js';
 import {uploadAsset} from '../shared/upload-asset.js';
+import {adaptiveNodeUploads} from '../shared/upload-concurrency.js';
 import {removeAsset,resourceEntries,checkAssets} from '../apps/admin/resources.js';
 import {openRelayVideo,openRelayFileWithKey,relayObjectFetch} from '../shared/relay-read.js';
 import {planPublicFile,readObject,readFile,parseManifest,generateKeyPair,planEncryptedFile,openEncryptedFileWithKey,uploadToServers} from '@taperelay/client';
@@ -63,6 +64,39 @@ try{
  assert.deepEqual((await completedUpload).checks.servers[stalledNode],{ok:false,missing:15});
  assert.deepEqual(redundant.stalled,[stalledNode]);
  assert.deepEqual(redundant.checked,[ref.manifest],'The finished copies can be verified and saved after optional replicas stop');
+}finally{mock.timers.reset();}
+mock.timers.enable({apis:['setTimeout','Date']});
+try{
+ const abort=new AbortController(),modes=[],started=[];
+ const scheduler=adaptiveNodeUploads({
+  upload(server){return new Promise(resolve=>started.push({server,resolve}));},
+ },abort.signal,mode=>modes.push(mode));
+ const chunk=new Uint8Array(1024*1024);
+ const upload=server=>scheduler.client.upload(server,{},chunk);
+ const first=upload('node-a'),second=upload('node-b');
+ assert.deepEqual(started.map(job=>job.server),['node-a','node-b']);
+ mock.timers.tick(11999);assert.deepEqual(modes,[]);
+ mock.timers.tick(1);assert.deepEqual(modes,[1]);
+ started[0].resolve();await first;
+ const next=upload('node-a');
+ assert.equal(started.length,2,'An in-flight chunk finishes before a queued chunk starts in serial mode');
+ started[1].resolve();await second;
+ assert.equal(started[2].server,'node-a');
+ const serial=[next,upload('node-b'),upload('node-a'),upload('node-b')];
+ const recovery=[upload('node-a'),upload('node-b')];
+ for(let index=0;index<serial.length;index++){
+  assert.equal(started.length,index+3,'Only one queued chunk is dispatched during serial mode');
+  mock.timers.tick(3000);
+  started[index+2].resolve();await serial[index];
+ }
+ assert.deepEqual(modes,[1,2]);
+ assert.equal(started.length,8,'Two queued chunks can run in parallel after recovery');
+ const cancelled=assert.rejects(upload('node-a'),/manual cancel/);
+ abort.abort(new Error('manual cancel'));
+ await cancelled;
+ assert.equal(started.length,8,'A cancelled queued chunk never reaches the client');
+ started[6].resolve();started[7].resolve();await Promise.all(recovery);
+ scheduler.close();
 }finally{mock.timers.reset();}
 const encryptionObjects=new Map();
 const encryptionClient={
@@ -157,8 +191,14 @@ try{
  const privateFilm={...film,id:'encrypted-entry',title:'加密片源测试',video:'',relay:encrypted.ref,sources:[],subtitles:[]};
  await page.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});await page.evaluate(f=>localStorage.setItem('oyt-catalog-v1',JSON.stringify(f)),[{...film,image:'https://media.test/poster.png'},privateFilm]);
  await page.goto('http://127.0.0.1:5173/#/watch/media-test',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);
+ await page.waitForFunction(()=>document.querySelector('track')?.readyState===2);
+ assert.equal(await page.locator('#subtitle-select').inputValue(),'0');
+ assert.equal(await page.locator('video').evaluate(v=>v.textTracks[0].mode),'showing');
  await page.locator('video').evaluate(v=>{v.currentTime=4;v.playbackRate=1.5;});await page.locator('#quality-select').selectOption('720p');await page.waitForFunction(()=>document.querySelector('video').currentSrc.endsWith('/720.mp4')&&document.querySelector('video').readyState>=1&&document.querySelector('video').currentTime>=3.9,null,{timeout:10000}).catch(async e=>{console.log(await page.locator('video').evaluate(v=>({src:v.currentSrc,time:v.currentTime,duration:v.duration,ready:v.readyState,error:v.error?.message,status:document.querySelector('#player-status').textContent})));throw e;});assert.equal(await page.locator('video').evaluate(v=>v.playbackRate),1.5);
- await page.locator('#subtitle-select').selectOption('0');await page.waitForFunction(()=>document.querySelector('track')?.readyState===2);assert.equal(await page.locator('video').evaluate(v=>v.textTracks[0].mode),'showing');await page.locator('#subtitle-select').selectOption('-1');assert.equal(await page.locator('video').evaluate(v=>v.textTracks[0].mode),'disabled');
+ await page.locator('#subtitle-select').selectOption('-1');assert.equal(await page.locator('video').evaluate(v=>v.textTracks[0].mode),'disabled');
+ await page.evaluate(()=>document.dispatchEvent(new Event('oyt-public-catalog')));
+ assert.equal(await page.locator('#subtitle-select').inputValue(),'-1','Re-rendering preserves a viewer’s manual caption choice');
+ assert.equal(await page.locator('track').count(),0);
  await page.goto('http://127.0.0.1:5173/admin.html#films',{waitUntil:'domcontentloaded'});await page.locator('[data-integrate=offline]').click();await page.locator('[data-edit=media-test]').click();await page.locator('[name=title]').fill('新片名');await page.locator('#film-form button[type=submit]').click();const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('oyt-catalog-v1'))[0]);assert.equal(stored.sources.length,1);assert.equal(stored.subtitles.length,1);
  await page.goto('http://127.0.0.1:5173/admin.html#resources',{waitUntil:'domcontentloaded'});
  assert.equal(await page.locator('[data-tab=resources]').count(),0);

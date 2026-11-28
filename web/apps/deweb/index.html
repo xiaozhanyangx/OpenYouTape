@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f8fa"><title>YouTape — 好故事，自由放映</title><script>try{document.documentElement.dataset.theme=localStorage.getItem('oyt-theme')==='dark'?'dark':'light';document.querySelector('meta[name="theme-color"]').content=document.documentElement.dataset.theme==='dark'?'#101110':'#f7f8fa'}catch{}</script><link rel="stylesheet" href="style.css"></head>
+<html lang="zh-CN" data-theme="dark" data-default-theme="dark">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101110"><title>YouTape｜开源去中心化影视系统</title><meta name="description" content="YouTape 是基于 DeWEB 和 TapeRelay 的开源去中心化影视系统。观众无需注册或连接钱包即可观看。"><script>try{document.documentElement.dataset.theme=localStorage.getItem('oyt-theme')==='light'?'light':'dark';document.querySelector('meta[name="theme-color"]').content=document.documentElement.dataset.theme==='dark'?'#101110':'#f7f8fa'}catch{}</script><link rel="stylesheet" href="style.css"></head>
 <body>
 <header class="header">
- <a class="brand" href="#/" aria-label="YouTape 首页"><span class="logo-mark" aria-hidden="true"><span>▶</span><img alt="" data-site-logo></span><span class="brand-name" data-site-name>You<span>Tape</span></span></a>
+ <a class="brand" href="#/" aria-label="YouTape 首页"><span class="logo-mark" aria-hidden="true"><span data-brand-mark></span><img alt="" data-site-logo></span><span class="brand-name" data-site-name>You<span>Tape</span></span></a>
  <nav aria-label="主导航"><a href="#/" data-nav="home">发现</a><a href="#/library" data-nav="library">全部影片</a><a href="#/collection" data-nav="collection">我的片单 <span id="saved-count">0</span></a></nav>
  <div class="header-tools">
   <button type="button" class="header-search" id="search-toggle" aria-label="搜索影片" aria-controls="search-panel" aria-expanded="false">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.3 15.3 4.2 4.2"/></svg><span>搜索影片</span>
   </button>
   <div class="header-utilities">
-   <button type="button" class="header-action" data-theme-toggle aria-label="切换到夜间模式" aria-pressed="false" title="切换到夜间模式">
+   <button type="button" class="header-action" data-theme-toggle aria-label="切换到日间模式" aria-pressed="true" title="切换到日间模式">
     <svg viewBox="0 0 24 24" class="header-moon" aria-hidden="true"><path d="M20.6 15.2A8.8 8.8 0 0 1 8.8 3.4a8.8 8.8 0 1 0 11.8 11.8Z"/></svg>
     <svg viewBox="0 0 24 24" class="header-sun" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2m0 15v2m9.5-9.5h-2m-15 0h-2m16.2-6.7-1.4 1.4M6.7 17.3l-1.4 1.4m13.4 0-1.4-1.4M6.7 6.7 5.3 5.3"/></svg>
    </button>
@@ -27,7 +27,7 @@
  </div>
 </header>
 <main id="app"></main>
-<footer><a class="brand" href="#/"><span class="brand-name" data-site-name>You<span>Tape</span></span><span class="footer-dot">.</span></a><p>让好故事，被更多人看见。</p><div class="footer-bottom"><span>由 DeWEB 与 TapeRelay 构想驱动 <span class="muted">· 当前为 Mock 界面原型</span></span><span>无需账号，自由探索 <span class="orange">✳</span></span></div></footer>
+<footer><a class="brand" href="#/"><span class="brand-name" data-site-name>You<span>Tape</span></span><span class="footer-dot">.</span></a><p>让好故事，被更多人看见。</p><div class="footer-bottom"><span>由 DeWEB 与 TapeRelay 构想驱动 <span class="muted">· 当前为 Mock 界面原型</span></span><span>无需账号，自由探索</span></div></footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
 </body></html>

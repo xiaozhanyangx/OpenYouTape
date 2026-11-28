@@ -54,3 +54,7 @@ dist/deweb/
 ## 更新与回滚
 
 保留管理 JSON 备份和网页 ZIP。恢复影片时导入备份并重新签名更新片库；恢复网页时重新部署保留的网页包。网页发布逐文件逐块写入，非原子事务，中途可能新旧混用；中断后可重新生成计划续传。未包含的旧远程文件不会自动删除。
+
+## 静态站点的搜索和分享预览
+
+部署到独立 HTTPS 站点时，从 `web` 目录运行 `npm run build -- --catalog /path/to/catalog.json --site-url https://your-site.example/`。构建会为快照中的已上架影片生成独立页面和站点地图，并为分享链接配置 YouTape 封面。将 `dist/deweb` 整个目录部署到站点根目录。片库在 TapeRelay 发布后，重新构建站点会把新影片加入站点地图。

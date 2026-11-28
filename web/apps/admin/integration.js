@@ -4,7 +4,7 @@ import {checkAssets,resourceEntries,withServers} from './resources.js';
 import {uploadAsset} from '../../shared/upload-asset.js';
 import {SessionInvalidError,WalletController} from './wallet-controller.js';
 import {publicCatalog,validateCatalog} from '../../shared/catalog.js';
-import {siteConfig,loadRelayCatalog,loadRelayCatalogRevision,publishRelayCatalog} from '../../shared/catalog-relay.js';
+import {siteConfig,loadRelayCatalog,loadRelayCatalogRevision,publishRelayCatalog,catalogPointerReader,requirePointer,CATALOG_POINTER} from '../../shared/catalog-relay.js';
 import {adminAssets,releaseFiles as buildReleaseFiles} from '../../shared/site-files.js';
 import {catalogToolsView,websiteView} from './publish-view.js';
 import {hasHostedWallet,publishHosted,refundHosted} from './hosted-publish.js';
@@ -12,8 +12,8 @@ import {encryptedRefs} from '../../shared/media.js';
 import {withOriginalFile} from './public-migration.js';
 import {MAX_LOGO_BYTES,readManagedSite,validateSiteSettings,writeManagedSite} from '../../shared/site-settings.js';
 import {attachPoster} from '../../shared/relay-posters.js';
-import {storageView} from './storage-view.js';
-import {recordRetiredCatalog,releaseRetiredCatalog,retiredCatalogs} from './catalog-cleanup.js';
+import {storageView,syncUploadSelection} from './storage-view.js';
+import {recordRetiredCatalog,releaseRetiredCatalog,retiredCatalogs,releaseFilmAssets} from './catalog-cleanup.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SESSION_KEY='oyt-session',encodeKey=key=>btoa(String.fromCharCode(...key)),decodeKey=text=>Uint8Array.from(atob(text),char=>char.charCodeAt(0));
 const RECENT_CIRCUIT_LIMIT=3;
@@ -57,12 +57,12 @@ async function withContainerLock(scope,identity,task){
   return task();
  });
 }
-export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteLoading,confirmChange}){
+export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteLoading,confirmChange,batchRunning}){
  let sdk,controller,plan,releaseFiles,busy=false,local=false,sessionTimer,choices=[],selectedCircuit='',scanNote='',loginAbort,manualCircuit='',walletAddress='',inputMode='load';
  let restoreAbort,retryRestore=false;
  let siteAddress='';
  let includeAdmin=false;
- let usage,logoCleanup=()=>{};
+ let usage,uploadDraft,logoCleanup=()=>{};
  const releaseFeedback=new Map();
  const host=document.querySelector('#admin-session');
  const summary=host.querySelector('summary');
@@ -137,7 +137,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   connectionSignal.throwIfAborted();
   if(verified.some(Boolean))rememberCircuits(address,verified);
  }
- function invalidate(){sessionStorage.removeItem(SESSION_KEY);walletAddress='';choices=[];selectedCircuit='';scanNote='';plan=null;releaseFiles=null;siteAddress='';usage=null;releaseFeedback.clear();clearTimeout(sessionTimer);local=false;status('管理会话已锁定，请重新核验钱包。');panel();}
+ function invalidate(){sessionStorage.removeItem(SESSION_KEY);walletAddress='';choices=[];selectedCircuit='';scanNote='';plan=null;releaseFiles=null;siteAddress='';usage=null;uploadDraft=null;releaseFeedback.clear();clearTimeout(sessionTimer);local=false;status('管理会话已锁定，请重新核验钱包。');panel();}
  // 刷新免签：会话存 sessionStorage，仅本标签页有效；锁定、账户切换、过期或关闭标签页即失效
  function remember(){const session=controller?.session,identity=controller?.identity;if(!session||!identity)return;try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({address:identity.address,servers:identity.servers,session:{...session,privateKey:encodeKey(session.privateKey)}}));}catch{}}
  function scheduleExpiry(active){
@@ -255,7 +255,13 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   const identity=controller?.identity;
   if(workspace.dataset.area==='storage'){
    const current=usage?.identity===identity?usage:null;
-   workspace.innerHTML=storageView({identity,usage:current,selected:identity?uploadNodes(identity):[],busy});
+   const selected=identity?uploadNodes(identity):[];
+   const draft=uploadDraft?.identity===identity?uploadDraft?.selected:undefined;
+   const focused=workspace.contains(document.activeElement)&&document.activeElement.name==='upload-node'?document.activeElement.value:null;
+   workspace.innerHTML=storageView({identity,usage:current,selected,draft,busy});
+   const picker=workspace.querySelector('[data-upload-nodes-panel]');
+   if(picker)syncUploadSelection(picker);
+   if(focused)[...workspace.querySelectorAll('input[name=upload-node]')].find(input=>input.value===focused)?.focus({preventScroll:true});
    paintReleaseFeedback();
    if(identity?.servers.length&&!current)void refreshUsage();
    return;
@@ -356,14 +362,132 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
    throw error;
   }
  }
- async function uploadResource({filmId,kind,file,quality='original',language='zh-CN',label='',duration,expectedEnvelope,signal,onProgress=()=>{},onChecking,onStalled}){
+ async function deleteFilm(film,onProgress){
+  const refsOf=entry=>resourceEntries(entry).flatMap(item=>item.ref?[item.ref]:[]);
+  const localRefs=refsOf(film);
+  const session=controller,identity=session?.identity;
+  if(!identity){
+   if(localRefs.length||!local)throw new Error('请连接影片所属片库的钱包后再删除。');
+   if(!save(getFilms().filter(item=>item!==film)))throw new Error('本地保存失败');
+   return {kept:false};
+  }
+  if(busy||batchRunning())throw new Error('请等待当前操作完成后再删除。');
+  busy=true;
+  const {account,address,servers,resolved}=identity;
+  const signal=session.abort.signal;
+  try{return await withContainerLock('catalog',identity,async()=>{
+   let entry=film;
+   const guard=async()=>{
+    signal.throwIfAborted();
+    await session.assert();
+    if(!catalogReady()||controller!==session||getFilms().find(item=>item.id===film.id)!==entry)throw new Error('影片或片库已变化，请重试删除。');
+   };
+   onProgress('正在核对线上片库…');
+   await guard();
+   const discovery=await sdk.readDiscovery(session.kernel,resolved,account);
+   if(discovery.status!=='ok'||JSON.stringify(discovery.primaryNames)!==JSON.stringify(servers))throw new Error('节点配置已变化，请重新登录。');
+   const readPointer=catalogPointerReader(sdk,discovery);
+   async function getPointer(allowBehind=false){
+    const result=await readPointer({account,name:CATALOG_POINTER,holder:address});
+    if(result.errors?.length||result.rejected?.length||(!allowBehind&&result.behind?.length))throw new Error('无法完整核对各节点的公开片库，请重试删除。');
+    const pointer=!result.ok&&result.reason==='not-found'?null:requirePointer(result);
+    return {pointer,behind:!!result.behind?.length};
+   }
+   const initial=await getPointer(true);
+   let expected=initial.pointer;
+   const live=expected?await loadRelayCatalogRevision({sdk,config:siteConfig(account),kernel:session.kernel,resolved}):null;
+   if(live&&live.relayVersion!==expected.version)throw new Error('线上片库已变化，请重试删除。');
+   const onlineFilms=live?validateCatalog(live.catalog.films):[];
+   const published=onlineFilms.find(item=>item.id===film.id);
+   const otherFilms=()=>getFilms().filter(item=>item.id!==film.id);
+   const protectedLocal=()=>[...otherFilms().flatMap(refsOf),readManagedSite(account)?.settings?.logo].filter(Boolean);
+   const protectedBefore=JSON.stringify(protectedLocal());
+   const retainedRefs=[...protectedLocal(),...onlineFilms.filter(item=>item.id!==film.id).flatMap(refsOf),live?.catalog.site?.logo].filter(Boolean);
+   const verify=async(allowBehind=false)=>{
+    await guard();
+    const {pointer}=await getPointer(allowBehind);
+    if(pointer?.target!==expected?.target||pointer?.version!==expected?.version||JSON.stringify(protectedLocal())!==protectedBefore)throw new Error('片库引用在核对期间发生变化，请重试删除。');
+   };
+   const onReady=async()=>{
+    await verify(initial.behind);
+    let manifest;
+    if(published||initial.behind){
+     onProgress('正在从公开片库移除影片…');
+     const catalog=publicCatalog(onlineFilms.filter(item=>item.id!==film.id),live.catalog.site);
+     const result=await publishRelayCatalog({sdk,controller:session,catalog,expectedVersion:expected.version});
+     if(!result.complete)throw new Error('公开片库尚未同步到全部节点，影片资源仍保留，请重试。');
+     manifest=result.manifest;
+     recordRetiredCatalog(account,result.superseded,result.manifest);
+     expected={version:result.version,target:'0x'+manifest};
+    }
+    await verify();
+    if(entry.status==='published'){
+     if(!save(getFilms().map(item=>item===entry?{...entry,status:'offline'}:item)))throw new Error('本地保存失败');
+     entry=getFilms().find(item=>item.id===film.id);
+    }
+    return manifest;
+   };
+   const owned=[...localRefs,...(published?refsOf(published):[])].filter(ref=>ref.account===account);
+   const result=await releaseFilmAssets({sdk,controller:session,filmId:film.id,refs:owned,retainedRefs,discovery,verify,onReady,onProgress});
+   await guard();
+   if(!save(otherFilms()))throw new Error('本地保存失败');
+   return result;
+  });}finally{busy=false;panel();}
+ }
+ async function publishCatalog(feedback=(tone,message)=>reportRelease('catalog',tone,message)){
+  if(!controller?.identity)throw new Error('请先连接管理员钱包');
+  if(!catalogReady())throw new Error('请先读取当前容器的片库');
+  const session=controller,identity=session.identity;
+  const signal=session.abort.signal;
+  const {account,servers}=identity,site=readManagedSite(account);
+  const snapshot=publicCatalog(getFilms(),site?.dirty?site.settings:undefined),serverCount=servers.length;
+  const pending=snapshot.films.filter(film=>encryptedRefs(film).length);
+  if(pending.length)throw new Error(`还有 ${pending.length} 部已上架影片使用旧版资源。请先转为公开或下架，例如《${pending[0].title}》。`);
+  feedback('progress','正在核对本地与线上片库，请保持页面打开。');
+  const result=await withContainerLock('catalog',identity,async()=>{
+   const published=await publishRelayCatalog({
+    sdk,controller:session,catalog:snapshot,
+    onProgress:progress=>feedback('progress','上传到 '+progress.server+' · '+progress.done+' / '+progress.total),
+    onStage:stage=>feedback('progress',stage==='signature'?'正在使用登录授权签署片库入口。':'正在更新节点并读回核验。'),
+   });
+   recordRetiredCatalog(account,published.superseded,published.manifest);
+   return published;
+  });
+  signal.throwIfAborted();
+  const siteChanged=(readManagedSite(account)?.raw??null)!==(site?.raw??null);
+  const changed=siteChanged||JSON.stringify(snapshot.films)!==JSON.stringify(publicCatalog(getFilms()).films);
+  if(result.complete&&!siteChanged)writeManagedSite(account,result.site);
+  const outcome=result.unchanged?'片库内容没有变化，已保留当前版本。':result.complete?'片库更新完成，已读回核验。观众刷新网站即可查看。':'部分节点已更新，请检查节点并重试。';
+  const note=changed?' 本地片库在上传期间有变化，请再更新一次。':'';
+  const complete=result.complete&&!changed;
+  const message=outcome+note+' 版本 '+result.version+' · '+result.stored.length+'/'+serverCount+' 个节点';
+  feedback(complete?'success':'warning',message);
+  return {complete,message};
+ }
+ async function publishBatchCatalog(signal,feedback){
+  signal.throwIfAborted();
+  if(controller?.abort.signal!==signal)throw new Error('片库已切换，请重新开始。');
+  if(busy)throw new Error('管理后台正在执行其他操作，请稍后重试更新片库。');
+  busy=true;
+  try{return await publishCatalog(feedback);}
+  finally{busy=false;panel();}
+ }
+ async function uploadFilmAsset({file,kind,signal,onProgress,onChecking,onStalled,onModeChange,allNodes=false}){
+  signal?.throwIfAborted();
   const session=controller;
   if(!session?.identity)throw new Error('请先在顶部登录钱包后再上传资源');
-  if(!getFilms().some(film=>film.id===filmId))throw new Error('请先保存影片再上传资源');
   const epoch=session.epoch;
-  const {ref,checks}=await uploadAsset({sdk,controller:session,file,kind,signal,onProgress,onChecking,onStalled,
-   selectServers:expectedEnvelope?undefined:uploadNodes});
+  const uploaded=await uploadAsset({sdk,controller:session,file,kind,signal,onProgress,onChecking,onStalled,onModeChange,
+   selectServers:allNodes?undefined:uploadNodes});
   if(controller!==session||session.epoch!==epoch)throw new Error('上传期间已切换容器');
+  signal?.throwIfAborted();
+  return uploaded;
+ }
+ async function uploadResource({filmId,kind,file,quality='original',language='zh-CN',label='',duration,expectedEnvelope,signal,onProgress=()=>{},onChecking,onStalled,onModeChange}){
+  const sessionSignal=controller?.abort.signal;
+  if(!getFilms().some(film=>film.id===filmId))throw new Error('请先保存影片再上传资源');
+  const {ref,checks}=await uploadFilmAsset({file,kind,signal,onProgress,onChecking,onStalled,onModeChange,allNodes:!!expectedEnvelope});
+  sessionSignal?.throwIfAborted();
   signal?.throwIfAborted();
   const current=getFilms().find(film=>film.id===filmId);
   if(!current)throw new Error('影片已被删除，未关联上传资源');
@@ -400,9 +524,13 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  document.addEventListener('change',e=>{
   if(e.target.id==='circuit-input'||e.target.id==='public-circuit')selectedCircuit=e.target.value;
   if(e.target.name==='upload-node'){
-   const count=document.querySelectorAll('#publication-workspace input[name=upload-node]:checked').length;
-   const output=document.querySelector('#storage-upload-count');
-   if(output)output.textContent=`已选 ${count} 台`;
+   const picker=e.target.closest('[data-upload-nodes-panel]');
+   const identity=controller?.identity;
+   if(picker&&identity){
+    uploadDraft={identity,selected:syncUploadSelection(picker)};
+    releaseFeedback.delete('save-upload-nodes');
+    paintReleaseFeedback();
+   }
   }
   if(e.target.id==='include-admin'){
    includeAdmin=e.target.checked;
@@ -455,13 +583,14 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   scheduleExpiry(controller);
   remember();
   activateCatalog();
-  status('身份和签名已验证。X Layer 主网，授权限一小时，仅 objects / pointers 权限。');
+  status('身份和签名已验证。X Layer 主网，登录授权有效期 8 小时，仅 objects / pointers 权限。');
  }
  if(action==='save-upload-nodes'){
   const identity=controller?.identity;
   if(!identity)throw new Error('请先连接钱包');
   const names=[...document.querySelectorAll('#publication-workspace input[name=upload-node]:checked')].map(input=>input.value);
   saveUploadNodes(identity,names);
+  uploadDraft=null;
   reportRelease(action,'success',`已保存 ${names.length} 个上传节点。`);
  }
  if(action==='check-assets'){
@@ -487,29 +616,8 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  }
  if(action==='pull-catalog')await pullPublishedCatalog();
  if(action==='catalog'){
-  if(!controller?.identity)throw new Error('请先连接管理员钱包');
-  if(!catalogReady())throw new Error('请先读取当前容器的片库');
-  const session=controller,identity=session.identity;
-  const {account,servers}=identity,site=readManagedSite(account);
-  const snapshot=publicCatalog(getFilms(),site?.dirty?site.settings:undefined),serverCount=servers.length;
-  const pending=snapshot.films.filter(film=>encryptedRefs(film).length);
-  if(pending.length)throw new Error(`还有 ${pending.length} 部已上架影片使用旧版资源。请先转为公开或下架，例如《${pending[0].title}》。`);
-  reportRelease('catalog','progress','正在核对本地与线上片库，请保持页面打开。');
-  const result=await withContainerLock('catalog',identity,async()=>{
-   const published=await publishRelayCatalog({
-    sdk,controller:session,catalog:snapshot,
-    onProgress:progress=>reportRelease('catalog','progress','上传到 '+progress.server+' · '+progress.done+' / '+progress.total),
-    onStage:stage=>reportRelease('catalog','progress',stage==='signature'?'请在钱包中签名确认片库更新。签名无需 gas。':'正在更新节点并读回核验。'),
-   });
-   recordRetiredCatalog(account,published.superseded,published.manifest);
-   return published;
-  });
-  const siteChanged=(readManagedSite(account)?.raw??null)!==(site?.raw??null);
-  const changed=siteChanged||JSON.stringify(snapshot.films)!==JSON.stringify(publicCatalog(getFilms()).films);
-  if(result.complete&&!siteChanged)writeManagedSite(account,result.site);
-  const outcome=result.unchanged?'片库内容没有变化，已保留当前版本。':result.complete?'片库更新完成，已读回核验。观众刷新网站即可查看。':'部分节点已更新，请检查节点并重试。';
-  const note=changed?' 本地片库在上传期间有变化，请再更新一次。':'';
-  reportRelease('catalog',result.complete&&!changed?'success':'warning',outcome+note+' 版本 '+result.version+' · '+result.stored.length+'/'+serverCount+' 个节点');
+  if(batchRunning())throw new Error('批量队列结束后会自动更新片库。');
+  await publishCatalog();
  }
  if(action==='catalog-cleanup'){
   const session=controller,identity=session?.identity;
@@ -627,5 +735,5 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&controller?.identity)controller.assert().catch(()=>{});});
  void restore();
  panel();
- return {catalogChanged(){if(releaseFeedback.get('catalog')?.tone==='success')releaseFeedback.delete('catalog');},uploadResource,convertResource,ready:()=>!!controller?.identity};
+ return {catalogChanged(){if(releaseFeedback.get('catalog')?.tone==='success')releaseFeedback.delete('catalog');},deleteFilm,uploadResource,uploadFilmAsset,publishBatchCatalog,convertResource,ready:()=>!!controller?.identity,uploadSignal:()=>controller?.identity?controller.abort.signal:null};
 }

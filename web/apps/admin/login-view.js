@@ -1,3 +1,5 @@
+import {brandMark as mark} from '../../shared/brand.js';
+
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const paths={wallet:'M4 6h14a2 2 0 0 1 2 2v10H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12v2M20 11h-6v4h6M16 13h.01',arrow:'M5 12h14m-6-6 6 6-6 6',shield:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Zm-4 9 3 3 5-6',check:'m5 12 4 4L19 6',file:'M14 2H6v20h12V6l-4-4Zm0 0v5h5M9 12h6m-6 4h6',lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5V10Z'};
 Object.assign(paths,{
@@ -18,7 +20,6 @@ Object.assign(paths,{
  trash:'M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13m-7 4v5m4-5v5',
 });
 export const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"></path></svg>`;
-export const mark=`<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="5" y="5" width="38" height="38" rx="12" fill="currentColor"/><path d="m20 16 13 8-13 8V16Z" fill="#fff"/><path d="M11 16v16" stroke="#fff" stroke-opacity=".45" stroke-width="2" stroke-linecap="round"/></svg>`;
 export function loginView({busy,choices,options,scanNote,message,manualCircuit='',walletAddress='',inputMode='load',restoring=false,retryRestore=false,recentCircuits=[]}){
  const connected=!!walletAddress;
  return `<div class="studio-login">

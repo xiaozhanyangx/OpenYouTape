@@ -64,6 +64,7 @@ export function filmsView({films,items,categories,years,search,status,categoryFi
  const tabs=Object.entries({all:'全部影片',...filmStatusLabels}).map(([value,label])=>`<button type="button" class="film-manager-tab" data-status="${value}" aria-pressed="${status===value}"><span>${label}</span><strong>${counts[value]}</strong></button>`).join('');
  return `<section class="film-manager" aria-labelledby="film-manager-heading">
   <header class="film-manager-masthead"><div><h1 id="film-manager-heading">影片管理</h1><p>编辑影片、管理资源，并将已上架影片同步给观众。</p></div><div class="film-manager-heading-actions">
+   <a href="#films/bulk" class="button glass">批量新增</a>
    <button type="button" data-action="new" class="film-manager-primary">${icon('plus')} 新增影片</button>
   </div></header>
   <div class="release-workspace film-catalog-workspace" id="publication-workspace" data-area="catalog"></div>

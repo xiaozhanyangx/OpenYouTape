@@ -18,7 +18,7 @@ export function requirePointer(result){
   }
   throw new Error('无法验证片库入口，请检查节点或稍后重试。');
  }
- if(result.conflict||result.signedBy!=='holder'||result.pointer.kind!=='manifest')throw new Error('片库入口存在冲突或不是持有人直接签名，请维护者重新发布。');
+ if(result.conflict||!['holder','session'].includes(result.signedBy)||result.pointer.kind!=='manifest')throw new Error('片库入口存在冲突或签名无效，请维护者重新发布。');
  return result.pointer;
 }
 
@@ -97,8 +97,8 @@ export async function loadRelayCatalog(options){
  return catalog;
 }
 
-// Objects use a short-lived session; the durable catalog pointer is signed by the holder's wallet.
-export async function publishRelayCatalog({sdk,controller,catalog,onProgress,onStage}){
+// The session signs the catalog pointer and authenticates the node writes.
+export async function publishRelayCatalog({sdk,controller,catalog,onProgress,onStage,expectedVersion}){
  const identity=await controller.assert(),epoch=controller.epoch;
  const guard=async()=>{await controller.assert();if(controller.epoch!==epoch)throw new Error('发布期间授权变化，请重新登录检查片库');};
  const client=sdk.createStoreClient({mirrors:'auto'});
@@ -109,6 +109,7 @@ export async function publishRelayCatalog({sdk,controller,catalog,onProgress,onS
  const before=await readPointer(options);
  if(before.errors?.length||before.rejected?.length||(!before.ok&&before.reason!=='not-found'))throw preflightError(before,discovery);
  const previous=before.ok?requirePointer(before):null;
+ if(expectedVersion!==undefined&&(previous?.version??null)!==expectedVersion)throw new Error('线上片库已变化，请重试。');
  const previousManifest=previous?.target.slice(2);
  let previousBytes;
  let site=catalog.site;
@@ -140,8 +141,8 @@ export async function publishRelayCatalog({sdk,controller,catalog,onProgress,onS
  await guard();
  const pointer=sdk.makePointer({...options,target:uploaded.manifest,previous:previous?.version??0,now:Math.floor(Date.now()/1000)});
  onStage?.('signature');
- const signed=await sdk.signPointer(sdk.walletAuth(sdk.eip1193Wallet(controller.provider,identity.address),identity.account),pointer);
- if(!sdk.verifyPointer(JSON.parse(signed.body),options).ok)throw new Error('片库入口钱包签名核验失败');
+ const signed=await sdk.signPointer(auth,pointer);
+ if(!sdk.verifyPointer(JSON.parse(signed.body),options).ok)throw new Error('片库入口会话签名核验失败，请重新登录后再试');
  await guard();
  onStage?.('verification');
  // Check authorization before every node write, including after an account switch mid-request.

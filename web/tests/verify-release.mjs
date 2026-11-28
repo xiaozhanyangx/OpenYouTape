@@ -115,5 +115,22 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'来自 TapeRelay 的影片',exact:true}).first().waitFor();
  await page.evaluate(()=>localStorage.setItem('test-relay-offline','1'));
  await page.reload({waitUntil:'domcontentloaded'});await embedded.waitFor();
+ await page.route('**/catalog.json',route=>route.fulfill({json:{...snapshot,relayVersion:9,films:[{...snapshot.films[0],id:'embedded-only'}]}}));
+ const sharedUrl='http://127.0.0.1:5173/release-template/index.html#/film/relay-film';
+ await page.evaluate(()=>{localStorage.removeItem('test-relay-offline');localStorage.setItem('test-relay-wait','1');});
+ await page.goto(sharedUrl,{waitUntil:'domcontentloaded'});
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.getByRole('heading',{name:'正在查找影片',exact:true}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'这个故事还未上架'}).count(),0);
+ await page.waitForFunction(()=>typeof globalThis.resumeRelay==='function');
+ await page.evaluate(()=>globalThis.resumeRelay());
+ await page.getByRole('heading',{name:'来自 TapeRelay 的影片',exact:true}).waitFor();
+ await page.goto('http://127.0.0.1:5173/release-template/index.html#/film/really-missing?check=1',{waitUntil:'domcontentloaded'});
+ await page.evaluate(()=>{localStorage.removeItem('test-relay-wait');localStorage.setItem('test-relay-offline','1');});
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.getByRole('heading',{name:'暂时无法确认影片',exact:true}).waitFor();
+ await page.evaluate(()=>localStorage.removeItem('test-relay-offline'));
+ await page.getByRole('button',{name:'重试查找'}).click();
+ await page.getByRole('heading',{name:'这个故事还未上架',exact:true}).waitFor();
  assert.equal((await page.request.get('http://127.0.0.1:5173/server.mjs')).status(),404);assert.equal((await page.request.get('http://127.0.0.1:5173/node_modules/fflate/package.json')).status(),404);assert.deepEqual(errors,[]);console.log('PASS: wallet gate, public-only default ZIP, opt-in admin archive, standalone admin startup, and public catalog isolation.');
 }finally{await browser.close();}

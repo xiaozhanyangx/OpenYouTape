@@ -24,7 +24,7 @@ export function recordRetiredCatalog(account,previous,active){
  localStorage.setItem(key(account),JSON.stringify([...pending]));
 }
 
-async function ownedSmallObjects(client,server,auth,signal){
+async function ownedSmallObjects(client,server,auth,signal,owned){
  const found=[];
  for(let cursor,pages=0;;pages++){
   if(pages>=100)throw new Error('节点文件较多，无法完整核对版本引用');
@@ -35,6 +35,7 @@ async function ownedSmallObjects(client,server,auth,signal){
    const size=Number(item?.size);
    if(!hashPattern.test(item?.sha256)||!Number.isSafeInteger(size)||size<1)throw new Error('节点返回了无法核对的文件记录');
    if(size<=manifestLimit)found.push(item.sha256);
+   owned?.add(item.sha256);
   }
   if(!next)return found;
   if(next===cursor)throw new Error('节点文件清单分页异常');
@@ -79,6 +80,28 @@ function incompleteReferenceCheck(hash,error){
  return new Error('无法完整核对其他文件是否共用旧版对象，旧版仍保留。'+detail,{cause:error});
 }
 
+async function protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect}){
+ const magic=new TextEncoder().encode(sdk.C.envelopeMagic);
+ let deviceKeys;
+ try{deviceKeys=deviceKeyPair(sdk,account);}catch{/* Individual file keys can still be used. */}
+ try{
+  const batch=[...candidates];
+  for(let offset=0;offset<batch.length;offset+=6){
+   signal.throwIfAborted();
+   const hashes=batch.slice(offset,offset+6);
+   const results=await Promise.allSettled(hashes.map(async hash=>{
+    const bytes=await sdk.readObject(reader,allServers,hash,{maxBytes:manifestLimit});
+    const {manifest:file}=sdk.checkManifest(decode.decode(bytes));
+    if(file?.type==='public')protect(await sdk.fileObjects(reader,allServers,'manifest',hash));
+    else if(magic.every((byte,index)=>bytes[index]===byte))await protectEncryptedFile(sdk,reader,allServers,hash,bytes,deviceKeys,protect);
+   }));
+   signal.throwIfAborted();
+   const failed=results.findIndex(result=>result.status==='rejected');
+   if(failed!==-1)throw incompleteReferenceCheck(hashes[failed],results[failed].reason);
+  }
+ }finally{deviceKeys?.secretKey.fill(0);}
+}
+
 export async function releaseRetiredCatalog({sdk,controller,manifest,confirm,onProgress}){
  if(!hashPattern.test(manifest))throw new Error('旧版片库编号无效');
  const {account,address,servers,resolved}=await controller.assert();
@@ -116,25 +139,7 @@ export async function releaseRetiredCatalog({sdk,controller,manifest,confirm,onP
  const inventory=new Set(listings.flat()),candidates=new Set(inventory);
  candidates.delete(manifest);
  candidates.add(current.target.slice(2));
- const magic=new TextEncoder().encode(sdk.C.envelopeMagic);
- let deviceKeys;
- try{deviceKeys=deviceKeyPair(sdk,account);}catch{/* Individual file keys can still be used. */}
- try{
-  const batch=[...candidates];
-  for(let offset=0;offset<batch.length;offset+=6){
-   signal.throwIfAborted();
-   const hashes=batch.slice(offset,offset+6);
-   const results=await Promise.allSettled(hashes.map(async hash=>{
-    const bytes=await sdk.readObject(reader,allServers,hash,{maxBytes:manifestLimit});
-    const {manifest:file}=sdk.checkManifest(decode.decode(bytes));
-    if(file?.type==='public')protect(await sdk.fileObjects(reader,allServers,'manifest',hash));
-    else if(magic.every((byte,index)=>bytes[index]===byte))await protectEncryptedFile(sdk,reader,allServers,hash,bytes,deviceKeys,protect);
-   }));
-   signal.throwIfAborted();
-   const failed=results.findIndex(result=>result.status==='rejected');
-   if(failed!==-1)throw incompleteReferenceCheck(hashes[failed],results[failed].reason);
-  }
- }finally{deviceKeys?.secretKey.fill(0);}
+ await protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect});
  if(!objects.size)return {released:[],failed:[],kept:true};
  await verifyCurrent();
  if(!await confirm({objects:objects.size,servers:servers.length}))return null;
@@ -160,4 +165,86 @@ export async function releaseRetiredCatalog({sdk,controller,manifest,confirm,onP
   }
  }
  return {released,failed,kept:!objects.has(manifest)};
+}
+
+export async function releaseFilmAssets({sdk,controller,filmId,refs,retainedRefs,discovery,verify,onReady,onProgress}){
+ const {account,address,servers}=await controller.assert();
+ const signal=controller.abort.signal;
+ const auth=sdk.sessionAuth(controller.session);
+ const client=sdk.createStoreClient({timeoutMs:10000,fetch:(url,options)=>fetch(url,{...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal})});
+ const allServers=discovery.serverNames;
+ const root=ref=>ref.manifest??ref.envelope;
+ const hosts=new Set(allServers.map(server=>server.split(':')[0]));
+ if(refs.some(ref=>ref.servers.some(server=>!hosts.has(server.split(':')[0]))))throw new Error('影片引用了已移出配置的节点，请先恢复节点配置再删除。');
+ const retained=new Set(retainedRefs.map(root));
+ const cacheKey='oyt-delete-film:'+account+':'+filmId;
+ let cached={};
+ try{cached=JSON.parse(localStorage.getItem(cacheKey)||'{}');}catch{/* Rebuild object lists. */}
+ const targets=new Map(refs.map(ref=>[root(ref),ref]));
+ for(const [hash,value] of Object.entries(cached??{})){
+  if(hashPattern.test(hash)&&value?.ref?.account===account&&root(value.ref)===hash)targets.set(hash,value.ref);
+ }
+ for(const hash of retained)targets.delete(hash);
+ if(!targets.size){await onReady();localStorage.removeItem(cacheKey);return {released:0,kept:refs.length>0};}
+ onProgress('正在核对 TapeRelay 文件和共用对象…');
+ const listings=await Promise.all(servers.map(server=>ownedSmallObjects(client,server,auth,signal)));
+ const inventory=new Set(listings.flat()),candidates=new Set(inventory);
+ const reader=createRelayObjectClient(sdk,{signal});
+ const objects=new Set();
+ const graph={};
+ let deviceKeys;
+ try{deviceKeys=deviceKeyPair(sdk,account);}catch{/* A saved individual key may still be available. */}
+ try{
+  for(const [hash,ref] of targets){
+   if(!inventory.has(hash))continue;
+   let values=cached?.[hash]?.objects;
+   if(!Array.isArray(values)||!values.includes(hash)||values.some(value=>!hashPattern.test(value))){
+    values=[];
+    if(ref.envelope){
+     const bytes=await sdk.readObject(reader,allServers,hash,{maxBytes:manifestLimit});
+     await protectEncryptedFile(sdk,reader,allServers,hash,bytes,deviceKeys,list=>values.push(...list));
+    }else values=await sdk.fileObjects(reader,allServers,'manifest',hash);
+   }
+   graph[hash]={ref,objects:values};
+   for(const value of values)objects.add(value);
+   candidates.delete(hash);
+  }
+ }finally{deviceKeys?.secretKey.fill(0);}
+ const count=objects.size;
+ if(count){
+  for(const hash of retained)if(inventory.has(hash))candidates.add(hash);
+  await protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect:values=>{for(const value of values)objects.delete(value);}});
+ }
+ localStorage.setItem(cacheKey,JSON.stringify(graph));
+ const newManifest=await onReady();
+ if(newManifest&&objects.size){
+  for(const hash of await sdk.fileObjects(reader,allServers,'manifest',newManifest)){
+   inventory.add(hash);
+   objects.delete(hash);
+  }
+ }
+ if(!objects.size){localStorage.removeItem(cacheKey);return {released:0,kept:count>0||refs.some(ref=>retained.has(root(ref)))};}
+
+ const signer=sdk.eip1193Wallet(controller.provider,address);
+ const wallet=sdk.walletAuth({...signer,async signTypedData(payload){
+  const signature=await signer.signTypedData(payload);
+  await verify();
+  const live=await Promise.all(servers.map(server=>ownedSmallObjects(client,server,auth,signal)));
+  if(live.flat().some(hash=>!inventory.has(hash)))throw new Error('节点文件在核对期间发生变化，请重试删除。');
+  return signature;
+ }},account);
+ // Release manifests last on each node; the cached graph also lets a retry resume after a partial release.
+ const ordered=[...[...objects].filter(hash=>!targets.has(hash)),...[...objects].filter(hash=>targets.has(hash))];
+ for(const server of servers){
+  await verify();
+  const owned=new Set();
+  await ownedSmallObjects(client,server,auth,signal,owned);
+  const hashes=ordered.filter(hash=>owned.has(hash));
+  for(let offset=0;offset<hashes.length;offset+=1000){
+   onProgress('请在钱包确认释放影片资源 · '+server);
+   await client.release(server,wallet,hashes.slice(offset,offset+1000));
+  }
+ }
+ localStorage.removeItem(cacheKey);
+ return {released:objects.size,kept:objects.size<count||refs.some(ref=>retained.has(root(ref)))};
 }

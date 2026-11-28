@@ -1,5 +1,6 @@
 import {imageType} from './relay-posters.js';
 import {subtitleText,MAX_SUBTITLE_BYTES} from './media.js';
+import {adaptiveNodeUploads} from './upload-concurrency.js';
 
 const UPLOAD_IDLE_MS=75000;
 const EXTRA_REPLICA_IDLE_MS=35000;
@@ -10,7 +11,7 @@ function fetchWithSignal(url,options,signal){
  return globalThis.fetch(url,{...options,signal:options?.signal?AbortSignal.any([signal,options.signal]):signal});
 }
 
-async function transmitAsset({sdk,account,servers,auth,file,contentType,signal,onProgress,onStalled}){
+async function transmitAsset({sdk,account,servers,auth,file,kind,contentType,signal,onProgress,onStalled,onModeChange}){
  const stop=new AbortController();
  const transferSignal=AbortSignal.any([signal,stop.signal]);
  const progress=new Map();
@@ -27,11 +28,14 @@ async function transmitAsset({sdk,account,servers,auth,file,contentType,signal,o
    onStalled?.(names);
   },idleMs);
  }
- const store=sdk.createTapeStore({account,servers,auth,fetch:(url,options)=>{
+ const fetch=(url,options)=>{
   if(timer===undefined)resetDeadline();
   return fetchWithSignal(url,options,transferSignal);
- }});
+ };
+ const client=kind==='video'&&servers.length===2?sdk.createStoreClient?.({fetch,mirrors:'auto'}):null;
+ const adaptive=typeof client?.upload==='function'?adaptiveNodeUploads(client,transferSignal,onModeChange):null;
  try{
+  const store=sdk.createTapeStore({account,servers,auth,fetch,...(adaptive?{client:adaptive.client}:{})});
   let result,error;
   try{
    result=await store.upload(file,{name:file.name,contentType,signal:transferSignal,onProgress:update=>{
@@ -54,10 +58,10 @@ async function transmitAsset({sdk,account,servers,auth,file,contentType,signal,o
   // TapeStore can report an initial failure while its remaining replicas are retrying.
   if(error&&!(error.code==='not-stored'&&settled?.ok?.length>=Math.min(2,servers.length)))throw reason??error;
   return returned.manifest;
- }finally{clearTimeout(timer);}
+ }finally{adaptive?.close();clearTimeout(timer);}
 }
 
-export async function uploadAsset({sdk,controller,file,kind,signal,onProgress,onChecking,onStalled,selectServers}){
+export async function uploadAsset({sdk,controller,file,kind,signal,onProgress,onChecking,onStalled,onModeChange,selectServers}){
  if(!file)throw new Error('请先选择文件');if(!['poster','video','subtitle'].includes(kind))throw new Error('资源类型无效');
  let contentType;
  if(kind==='poster'){if(file.size<=0)throw new Error('海报不能为空');contentType=imageType(new Uint8Array(await file.slice(0,16).arrayBuffer()));}
@@ -71,7 +75,7 @@ export async function uploadAsset({sdk,controller,file,kind,signal,onProgress,on
  if(!servers.length)throw new Error('请至少选择一个上传节点');
  const auth=sdk.sessionAuth(controller.session);
  active.throwIfAborted();
- const manifest=await transmitAsset({sdk,account,servers,auth,file,contentType,signal:active,onProgress,onStalled});
+ const manifest=await transmitAsset({sdk,account,servers,auth,file,kind,contentType,signal:active,onProgress,onStalled,onModeChange});
  if(controller.epoch!==epoch)throw new Error('上传过程中授权变化，未更新片库，请重新登录检查远程对象');
  active.throwIfAborted();
  onChecking?.();

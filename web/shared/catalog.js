@@ -16,7 +16,9 @@ export const KEY='oyt-catalog-v1';
 export const sampleVideo='https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
 export const types=['纪录片','短片','自然','旅行','独立电影'];
 let publicFilms=[],publicSite={};
-let publicContent;
+let publicContent,publicCatalogStatus='ready';
+export function setPublicCatalogStatus(status){publicCatalogStatus=status;}
+export function getPublicCatalogStatus(){return publicCatalogStatus;}
 export function setPublicCatalog(data){
  if(data?.version!==1)throw new Error('公开片库格式无效');
  const catalog=publicCatalog(data.films,data.site),content=JSON.stringify(catalog);

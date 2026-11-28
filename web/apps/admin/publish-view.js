@@ -11,7 +11,7 @@ function catalogStep({count,demo,blocked,connected,retiredCount}){
  const summary=count?`${count} 部已上架影片将同步到 TapeRelay。${demo?'其中 '+demo+' 部是演示影片。':''}`:'当前没有已上架影片。更新后，观众将看到空片库。';
  return `<div class="release-step-body">
   <p>${summary}</p>
-  <div class="release-step-actions"><button type="button" class="button primary" data-integrate="catalog" ${blocked?'disabled':''}>更新片库 ${icon('arrow')}</button><span>${connected?'钱包签名 · 无需 gas':'连接钱包后可更新'}</span></div>
+  <div class="release-step-actions"><button type="button" class="button primary" data-integrate="catalog" ${blocked?'disabled':''}>更新片库 ${icon('arrow')}</button><span>${connected?'使用登录授权 · 无需 gas':'连接钱包后可更新'}</span></div>
   ${feedback('catalog')}
   ${retiredCount?`<div class="release-step-actions"><button type="button" class="button glass" data-integrate="catalog-cleanup" ${blocked?'disabled':''}>释放旧版片库${retiredCount>1?'（'+retiredCount+'）':''}</button><span>逐个版本核对并释放空间</span></div>`:''}
   ${feedback('catalog-cleanup')}

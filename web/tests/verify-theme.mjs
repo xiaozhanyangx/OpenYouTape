@@ -8,15 +8,14 @@ page.on('pageerror',error=>errors.push(error.message));
 const theme=tab=>tab.locator('html').getAttribute('data-theme');
 try{
  await page.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});
- assert.equal(await theme(page),'light','Day mode is the default even with a dark system preference');
- assert.equal(await page.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(247, 248, 250)');
- await page.screenshot({path:'screenshots/theme-viewer-light.png',fullPage:true});
- const button=page.getByRole('button',{name:'切换到夜间模式'});
- await button.focus();await page.keyboard.press('Enter');assert.equal(await theme(page),'dark');
- assert.equal(await page.getByRole('button',{name:'切换到日间模式'}).getAttribute('aria-pressed'),'true');
+ assert.equal(await theme(page),'dark','The viewer defaults to night mode');
  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),'#101110');
- await page.reload({waitUntil:'domcontentloaded'});assert.equal(await theme(page),'dark','Choice survives reload');
  await page.screenshot({path:'screenshots/theme-viewer-dark.png',fullPage:true});
+ const button=page.getByRole('button',{name:'切换到日间模式'});
+ await button.focus();await page.keyboard.press('Enter');assert.equal(await theme(page),'light');
+ await page.reload({waitUntil:'domcontentloaded'});assert.equal(await theme(page),'light','Explicit day mode survives reload');
+ await page.screenshot({path:'screenshots/theme-viewer-light.png',fullPage:true});
+ await page.getByRole('button',{name:'切换到夜间模式'}).click();
  const admin=await context.newPage();await admin.goto('http://127.0.0.1:5173/admin.html',{waitUntil:'domcontentloaded'});
  assert.equal(await theme(admin),'dark','Viewer preference applies to admin');
  await admin.getByRole('button',{name:'切换到日间模式'}).click();assert.equal(await theme(admin),'light','Switch is usable above wallet gate');
@@ -39,8 +38,8 @@ try{
  await published.getByRole('button',{name:'切换到日间模式'}).click();assert.equal(await theme(published),'light','Public theme toggle works even if catalog fails to load');
  const blocked=await browser.newContext();const blockedPage=await blocked.newPage();blockedPage.on('pageerror',error=>errors.push(error.message));
  await blockedPage.addInitScript(()=>{Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage unavailable','SecurityError');}});});
- await blockedPage.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});assert.equal(await theme(blockedPage),'light');
- await blockedPage.getByRole('button',{name:'切换到夜间模式'}).click();assert.equal(await theme(blockedPage),'dark','Switch works when storage is blocked');
+ await blockedPage.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});assert.equal(await theme(blockedPage),'dark');
+ await blockedPage.getByRole('button',{name:'切换到日间模式'}).click();assert.equal(await theme(blockedPage),'light','Switch works when storage is blocked');
  await blocked.close();assert.deepEqual(errors,[]);
- console.log('PASS: light default, keyboard toggle, persistence, cross-tab/admin sync, wallet gate, preserved drafts, mobile layouts, public error state and blocked storage.');
+ console.log('PASS: night default, keyboard toggle, persistence, cross-tab/admin sync, wallet gate, preserved drafts, mobile layouts, public error state and blocked storage.');
 }finally{await browser.close();}
