@@ -91,6 +91,7 @@ try {
  await page.goto('http://127.0.0.1:5173/#/');
  await page.locator('.hero h1').waitFor();
  assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[0].title);
+ const galleryPoster=await page.locator('.film-card img').first().elementHandle();
  await page.mouse.move(0,0);
  await page.clock.fastForward(7100);
  assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[1].title);
@@ -104,6 +105,7 @@ try {
  await page.evaluate(()=>document.activeElement.blur());
  await page.clock.fastForward(14000);
  assert.equal(await page.locator('.hero h1').textContent(),carouselFilms[0].title);
+ assert.equal(await galleryPoster.evaluate(poster=>poster===document.querySelector('.film-card img')),true,'Rotating or pausing featured slides keeps the gallery poster mounted');
  assert.deepEqual(errors,[],'Browser errors');
  console.log('PASS: search, filters, collection persistence, detail, player progress, mobile layout; no browser exceptions.');
 } finally {await browser.close();}
