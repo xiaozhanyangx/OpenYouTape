@@ -1,6 +1,7 @@
 import '../../shared/theme.js';
 import {sourcesOf} from '../../shared/media.js';
 import {setupPlayback} from './player-controls.js';
+import {prepareRelayPlayback} from '../../shared/relay-playback.js';
 import {brandMark} from '../../shared/brand.js';
 import {attachPoster,hydratePosters,posterSource,posterMarker} from '../../shared/relay-posters.js';
 let posterCleanup=()=>{};
@@ -132,9 +133,41 @@ function missingFilm(){
  if(status==='error')return '<div class="empty-state" data-catalog-pending><h1>暂时无法确认影片</h1><p>未能读取最新片库，可以重试。</p><button type="button" class="button glass" data-retry-catalog>重试查找</button></div>';
  return '<div class="empty-state"><h1>这个故事还未上架</h1><a class="button glass" href="#/library">返回片库</a></div>';
 }
-function render(){clearTimeout(featuredTimer);updateAppearance();posterCleanup();playerCleanup?.();playerCleanup=null;const published=readCatalog(previewCircuit).filter(f=>f.status==='published');categoryNames=[...new Set(published.flatMap(typesOf))].filter(name=>name!=='全部');films=published.map(f=>Object.fromEntries(Object.entries(f).map(([k,v])=>[k,typeof v==='string'?escape(v):k==='types'?v.map(escape):v])));const [path,params='']=(location.hash.slice(1)||document.documentElement.dataset.seoRoute||'').split('?');const parts=(path||'/').split('/');const page=parts[1]||'home';const f=films.find(x=>x.id===parts[2]);document.querySelectorAll('[data-nav]').forEach(n=>n.classList.toggle('active',n.dataset.nav===page));setSearchOpen(false);if(page==='about')aboutLink.setAttribute('aria-current','page');else aboutLink.removeAttribute('aria-current');const filmTitle=published.find(item=>item.id===parts[2])?.title;document.title=filmTitle?filmTitle+'｜'+siteTitle:page==='home'&&siteTitle===DEFAULT_SITE_TITLE&&document.documentElement.dataset.homeTitle?document.documentElement.dataset.homeTitle:siteTitle+' · 好故事，自由放映';if(page==='library'||page==='collection'){const searchParams=new URLSearchParams(params);const cat=searchParams.get('category');filter=categoryNames.includes(cat)?cat:'全部';query=searchParams.get('q')||'';app.innerHTML=library(page==='collection');}else if(page==='film'&&f)app.innerHTML=detail(f);else if(page==='watch'&&f){app.innerHTML=watch(f);setupPlayer(f);}else if(page==='home')app.innerHTML=films.length?home():'<div class="empty-state"><h1>影厅正在准备中</h1><p>暂无上架影片，请稍后再来。</p></div>';else if(page==='about')app.innerHTML=`<div class="content-wrap library-page"><span class="eyebrow orange">HOW IT WORKS</span><h1>一个没有后端的影厅。</h1><p class="page-subtitle">YouTape 把网页、片库和影片文件分别放在链上与分布式存储中，观众浏览器直接读取、校验并播放。</p><section class="detail-body"><h2>网页从哪里来</h2><p>观众端是一组静态页面，发布在 DeWEB 链上容器里，也可以部署到普通静态托管平台。页面打开后不依赖常驻业务服务器，所有内容都由浏览器按引用直接获取。</p><h2>片库如何更新</h2><p>维护者在本地管理后台编辑影片，用钱包签名更新 TapeRelay 上名为 catalog 的入口，入口指向当前已上架影片组成的片库 JSON。浏览器读取时先核对电路持有人与入口签名，再按入口定位片库，因此日常上架、下架只需签名，不必重新部署网页，也不产生链上手续费。</p><h2>影片文件怎么播放</h2><p>视频、海报和字幕存放在 TapeRelay 的多个节点上，以内容哈希标识。播放器只读取需要的片段，边下边播，拖动进度条时加载对应位置的数据；读取结果按哈希校验，节点不可用时自动尝试其他副本。</p><h2>权限与账号</h2><p>维护者身份就是持有网站电路的钱包，管理后台通过一次签名获得临时授权，不需要注册账号、密码或额外数据库。观众完全匿名，无需连接钱包，收藏与观看进度只保存在当前浏览器。</p><h2>边界</h2><p>去中心化指的是网页的链上发布、片库与文件的分布式存储，以及客户端的内容校验，并不等于没有服务器。视频仍由 TapeRelay 节点提供，链上读取依赖 RPC，节点的独立性与持续运营会影响可用性，存储套餐也需要按实际服务续费。</p><a class="button primary" href="#/library">探索片库</a></section></div>`;else app.innerHTML=missingFilm();posterCleanup=hydratePosters(app,films);scheduleFeatured();persist();}
+let warmedFilm, activeFilm;
+function playbackSnapshot({updatedAt,...film}){
+ return JSON.stringify(film);
+}
+function syncPlaybackWarmup(page,film){
+ const ref=sourcesOf(film??{}).at(0)?.relay;
+ const key=ref&&!ref.envelope?JSON.stringify(ref):null;
+ if(warmedFilm&&(warmedFilm.key!==key||!['watch','film'].includes(page)||warmedFilm.preparation.failed)){
+  warmedFilm.preparation.close();
+  warmedFilm=null;
+ }
+ if(page==='watch'){
+  const preparation=warmedFilm?.preparation;
+  warmedFilm=null;
+  return preparation;
+ }
+ if(page==='film'&&key&&!warmedFilm&&!navigator.connection?.saveData){
+  warmedFilm={key,preparation:prepareRelayPlayback(ref)};
+ }
+}
+
+function refreshCatalog(){
+ if(activeFilm){
+  const latest=readCatalog(previewCircuit).find(f=>f.id===activeFilm.id&&f.status==='published');
+  if(latest&&playbackSnapshot(latest)===activeFilm.snapshot){
+   updateAppearance();
+   document.title=latest.title+'｜'+siteTitle;
+   return;
+  }
+ }
+ render();
+}
+function render(){clearTimeout(featuredTimer);updateAppearance();posterCleanup();playerCleanup?.();playerCleanup=null;activeFilm=null;const published=readCatalog(previewCircuit).filter(f=>f.status==='published');categoryNames=[...new Set(published.flatMap(typesOf))].filter(name=>name!=='全部');films=published.map(f=>Object.fromEntries(Object.entries(f).map(([k,v])=>[k,typeof v==='string'?escape(v):k==='types'?v.map(escape):v])));const [path,params='']=(location.hash.slice(1)||document.documentElement.dataset.seoRoute||'').split('?');const parts=(path||'/').split('/');const page=parts[1]||'home';const f=films.find(x=>x.id===parts[2]);const prepared=syncPlaybackWarmup(page,f);document.querySelectorAll('[data-nav]').forEach(n=>n.classList.toggle('active',n.dataset.nav===page));setSearchOpen(false);if(page==='about')aboutLink.setAttribute('aria-current','page');else aboutLink.removeAttribute('aria-current');const selectedFilm=published.find(item=>item.id===parts[2]);const filmTitle=selectedFilm?.title;document.title=filmTitle?filmTitle+'｜'+siteTitle:page==='home'&&siteTitle===DEFAULT_SITE_TITLE&&document.documentElement.dataset.homeTitle?document.documentElement.dataset.homeTitle:siteTitle+' · 好故事，自由放映';if(page==='library'||page==='collection'){const searchParams=new URLSearchParams(params);const cat=searchParams.get('category');filter=categoryNames.includes(cat)?cat:'全部';query=searchParams.get('q')||'';app.innerHTML=library(page==='collection');}else if(page==='film'&&f)app.innerHTML=detail(f);else if(page==='watch'&&f){app.innerHTML=watch(f);activeFilm={id:f.id,snapshot:playbackSnapshot(selectedFilm)};setupPlayer(f,prepared);}else if(page==='home')app.innerHTML=films.length?home():'<div class="empty-state"><h1>影厅正在准备中</h1><p>暂无上架影片，请稍后再来。</p></div>';else if(page==='about')app.innerHTML=`<div class="content-wrap library-page"><span class="eyebrow orange">HOW IT WORKS</span><h1>一个没有后端的影厅。</h1><p class="page-subtitle">YouTape 把网页、片库和影片文件分别放在链上与分布式存储中，观众浏览器直接读取、校验并播放。</p><section class="detail-body"><h2>网页从哪里来</h2><p>观众端是一组静态页面，发布在 DeWEB 链上容器里，也可以部署到普通静态托管平台。页面打开后不依赖常驻业务服务器，所有内容都由浏览器按引用直接获取。</p><h2>片库如何更新</h2><p>维护者在本地管理后台编辑影片，用钱包签名更新 TapeRelay 上名为 catalog 的入口，入口指向当前已上架影片组成的片库 JSON。浏览器读取时先核对电路持有人与入口签名，再按入口定位片库，因此日常上架、下架只需签名，不必重新部署网页，也不产生链上手续费。</p><h2>影片文件怎么播放</h2><p>视频、海报和字幕存放在 TapeRelay 的多个节点上，以内容哈希标识。播放器只读取需要的片段，边下边播，拖动进度条时加载对应位置的数据；读取结果按哈希校验，节点不可用时自动尝试其他副本。</p><h2>权限与账号</h2><p>维护者身份就是持有网站电路的钱包，管理后台通过一次签名获得临时授权，不需要注册账号、密码或额外数据库。观众完全匿名，无需连接钱包，收藏与观看进度只保存在当前浏览器。</p><h2>边界</h2><p>去中心化指的是网页的链上发布、片库与文件的分布式存储，以及客户端的内容校验，并不等于没有服务器。视频仍由 TapeRelay 节点提供，链上读取依赖 RPC，节点的独立性与持续运营会影响可用性，存储套餐也需要按实际服务续费。</p><a class="button primary" href="#/library">探索片库</a></section></div>`;else app.innerHTML=missingFilm();posterCleanup=hydratePosters(app,films);scheduleFeatured();persist();}
 let playerCleanup=null;
-function setupPlayer(f){const v=document.querySelector('#player');v.addEventListener('loadedmetadata',()=>{const t=Number(history[f.id]?.time);if(t>0&&t<v.duration-5)v.currentTime=t;},{once:true});let last=0;v.addEventListener('timeupdate',()=>{if(Math.abs(v.currentTime-last)<3)return;last=v.currentTime;history[f.id]={time:v.currentTime,updatedAt:Date.now()};persist();});v.addEventListener('ended',()=>{delete history[f.id];persist();});document.querySelector('#clear-progress').onclick=()=>{delete history[f.id];v.currentTime=0;persist();toast('已清除本片观看进度');};playerCleanup=setupPlayback(f,v,document.querySelector('#player-status'),{captionChoice:captionChoices.get(f.id),rememberCaption:language=>captionChoices.set(f.id,language)});}
+function setupPlayer(f,prepared){const v=document.querySelector('#player');v.addEventListener('loadedmetadata',()=>{const t=Number(history[f.id]?.time);if(t>0&&t<v.duration-5)v.currentTime=t;},{once:true});let last=0;v.addEventListener('timeupdate',()=>{if(Math.abs(v.currentTime-last)<3)return;last=v.currentTime;history[f.id]={time:v.currentTime,updatedAt:Date.now()};persist();});v.addEventListener('ended',()=>{delete history[f.id];persist();});document.querySelector('#clear-progress').onclick=()=>{delete history[f.id];v.currentTime=0;persist();toast('已清除本片观看进度');};playerCleanup=setupPlayback(f,v,document.querySelector('#player-status'),{prepared,captionChoice:captionChoices.get(f.id),rememberCaption:language=>captionChoices.set(f.id,language)});}
 document.addEventListener('click',async e=>{const save=e.target.closest('[data-save]');if(save){const id=save.dataset.save;saved.has(id)?saved.delete(id):saved.add(id);const y=scrollY;const v=document.querySelector('#player');if(v){save.textContent=saved.has(id)?'✓ 已收藏':'＋ 加入片单';save.setAttribute('aria-pressed',String(saved.has(id)));persist();}else{render();scrollTo(0,y);}toast(saved.has(id)?'已加入我的片单':'已从片单移除');}const chip=e.target.closest('[data-filter]');if(chip){const route=location.hash.startsWith('#/collection')?'collection':'library';window.history.replaceState(window.history.state,'',libraryHref(chip.dataset.filter==='全部'?'':chip.dataset.filter,query,route));render();[...app.querySelectorAll('[data-filter]')].find(button=>button.dataset.filter===filter)?.focus();}const share=e.target.closest('[data-share]');if(share){const url=new URL(filmRoute('film',{id:share.dataset.share}),document.baseURI);try{await navigator.clipboard.writeText(url.href);toast('影片链接已复制');}catch{toast('请复制浏览器地址栏中的影片链接');}}});
 document.addEventListener('input',e=>{if(e.target.id==='library-search'){const route=location.hash.startsWith('#/collection')?'collection':'library';window.history.replaceState(window.history.state,'',libraryHref(filter==='全部'?'':filter,e.target.value,route));const pos=e.target.selectionStart;render();const input=document.querySelector('#library-search');input.focus();try{input.setSelectionRange(pos,pos);}catch{}}});
 searchToggle.addEventListener('click',()=>setSearchOpen(searchPanel.hidden));
@@ -158,7 +191,7 @@ document.addEventListener('keydown',event=>{
 });
 window.addEventListener('hashchange',()=>{render();scrollTo(0,0);});render();
 
-window.addEventListener('storage',e=>{if(e.key===catalogKey(previewCircuit)||e.key===siteSettingsKey(previewCircuit))render();});
-document.addEventListener('oyt-public-catalog',render);
+window.addEventListener('storage',e=>{if(e.key===catalogKey(previewCircuit)||e.key===siteSettingsKey(previewCircuit))refreshCatalog();});
+document.addEventListener('oyt-public-catalog',refreshCatalog);
 
 document.addEventListener('oyt-catalog-check-state',()=>{if(app.querySelector('[data-catalog-pending]'))render();});

@@ -7,7 +7,7 @@ const OBJECT_READ_TIMEOUT_MS = 180000;
 const IDLE_TIMEOUT_MS = 15000;
 const CACHED_OBJECTS = 8;
 const READ_BATCH_SIZE = 3;
-const STARTUP_REPLICA_DELAY_MS = 1800;
+const STARTUP_REPLICA_DELAY_MS = 650;
 const objectPath = /\/v1\/objects\/[a-f0-9]{64}$/;
 
 // Large blocks can take longer than the initial connection. Advance the idle

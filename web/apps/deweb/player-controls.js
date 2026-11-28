@@ -1,7 +1,7 @@
 import {startRelayPlayback} from '../../shared/relay-playback.js';
 import {sourcesOf,verifiedFile,subtitleText,MAX_SUBTITLE_BYTES} from '../../shared/media.js';
 import {sampleVideo} from '../../shared/catalog.js';
-export function setupPlayback(film,media,status,{captionChoice,rememberCaption}={}){
+export function setupPlayback(film,media,status,{captionChoice,rememberCaption,prepared}={}){
  let closed=false,stopSource,activeId,restore=null;const urls=new Set(),tracks=[];const sources=sourcesOf(film),select=document.querySelector('#quality-select'),captions=document.querySelector('#subtitle-select'),retry=document.querySelector('#retry-playback');
  const onMetadata=()=>{if(!restore)return;const state=restore;restore=null;if(Number.isFinite(media.duration))media.currentTime=Math.min(state.time,Math.max(0,media.duration-.1));media.playbackRate=state.rate;if(!state.paused)media.play().catch(()=>{});};media.addEventListener('loadedmetadata',onMetadata);
  const onStatus=text=>{if(status.textContent!==text)status.textContent=text;};
@@ -26,7 +26,9 @@ export function setupPlayback(film,media,status,{captionChoice,rememberCaption}=
   retry.hidden=true;
   if(source.relay){
    if(source.relay.envelope){onStatus('此片源等待发布公开版本。');return;}
-   stopSource=startRelayPlayback(media,source.relay,{onStatus,onError});
+   const warmup=prepared;
+   prepared=null;
+   stopSource=startRelayPlayback(media,source.relay,{onStatus,onError,prepared:warmup});
   }else{
    const onNativeError=()=>onError(new Error('请检查网络或选择其他清晰度'));
    media.addEventListener('error',onNativeError);
@@ -76,11 +78,15 @@ export function setupPlayback(film,media,status,{captionChoice,rememberCaption}=
   }
  }
  captions?.addEventListener('change',onCaption);
+ const loadDefaultCaption=()=>{if(!captionRequest)void onCaption();};
  if(captions){
   const preferred=subtitles.findIndex(subtitle=>subtitle.lang===captionChoice&&!subtitle.relay.envelope);
   const first=subtitles.findIndex(subtitle=>!subtitle.relay.envelope);
   captions.value=String(captionChoice===null?-1:preferred>=0?preferred:first);
-  void onCaption();
+  if(captions.value!=='-1'&&sources[0]?.relay&&!sources[0].relay.envelope){
+   // Default subtitles should not compete with the first video fragment.
+   media.addEventListener('loadeddata',loadDefaultCaption,{once:true});
+  }else void onCaption();
  }
- return ()=>{closed=true;resetSource();media.removeEventListener('loadedmetadata',onMetadata);retry.removeEventListener('click',onRetry);select?.removeEventListener('change',onQuality);captions?.removeEventListener('change',onCaption);tracks.forEach(t=>t.remove());urls.forEach(url=>URL.revokeObjectURL(url));};
+ return ()=>{closed=true;resetSource();media.removeEventListener('loadedmetadata',onMetadata);media.removeEventListener('loadeddata',loadDefaultCaption);retry.removeEventListener('click',onRetry);select?.removeEventListener('change',onQuality);captions?.removeEventListener('change',onCaption);tracks.forEach(t=>t.remove());urls.forEach(url=>URL.revokeObjectURL(url));};
 }

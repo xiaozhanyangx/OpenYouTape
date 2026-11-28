@@ -9,9 +9,32 @@ const messages = {
 };
 const STARTUP_IDLE_MS = 25000;
 
-export function startRelayPlayback(media, ref, {onStatus,onError}) {
+export function prepareRelayPlayback(ref) {
  const abort = new AbortController();
  const {signal} = abort;
+ let callbacks, failed=false;
+ const opening=(async()=>{
+  const sdk=await import('./sdk.bundle.js');
+  signal.throwIfAborted();
+  const reader=await openRelayVideo(sdk,ref,{
+   signal,
+   onProgress: progress=>callbacks?.onProgress(progress),
+   onObjectRead: ()=>callbacks?.onObjectRead(),
+  });
+  return {sdk,reader};
+ })();
+ void opening.catch(()=>{failed=true;});
+ return {
+  signal,
+  get failed(){return failed;},
+  close:()=>abort.abort(),
+  open(handlers){callbacks=handlers;return opening;},
+ };
+}
+
+export function startRelayPlayback(media, ref, {onStatus,onError,prepared}) {
+ const preparation=prepared??prepareRelayPlayback(ref);
+ const {signal}=preparation;
  let stream,reader,startupTimer,lastUpdate=0,ready=false;
  const report = state => {
   if (!signal.aborted) onStatus(messages[state]);
@@ -30,7 +53,7 @@ export function startRelayPlayback(media, ref, {onStatus,onError}) {
  const fail = error => {
   if (signal.aborted) return;
   clearTimeout(startupTimer);
-  abort.abort();
+  preparation.close();
   // Closing MediaSource can shrink the duration and move the playhead.
   onError(error);
   closeStream();
@@ -70,19 +93,18 @@ export function startRelayPlayback(media, ref, {onStatus,onError}) {
  report('loading');
  noteStartupActivity();
  (async()=>{
-  const sdk = await import('./sdk.bundle.js');
-  signal.throwIfAborted();
-  reader = await openRelayVideo(sdk,ref,{signal,onProgress,onObjectRead:noteStartupActivity});
+  const opened=await preparation.open({onProgress,onObjectRead:noteStartupActivity});
+  reader=opened.reader;
   if(signal.aborted)reader.close?.();
   signal.throwIfAborted();
   report('preparing');
-  const handle = await sdk.streamMedia(media,reader,{ahead:12,behind:10,onError:fail});
+  const handle = await opened.sdk.streamMedia(media,reader,{ahead:12,behind:10,onError:fail});
   if (signal.aborted) handle.close();
   else stream=handle;
  })().catch(fail);
  return ()=>{
   clearTimeout(startupTimer);
-  abort.abort();
+  preparation.close();
   closeStream();
  };
 }

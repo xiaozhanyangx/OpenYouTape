@@ -187,7 +187,7 @@ const browser=await chromium.launch({channel:'msedge',headless:true});const page
 try{
  await page.context().route('https://fonts.googleapis.com/**',route=>route.fulfill({contentType:'text/css',body:''}));
  await page.route('https://media.test/**',route=>{const range=/bytes=(\d+)-(\d*)/.exec(route.request().headers().range||'');if(!range)return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:audio});const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),audio.length-1):audio.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${audio.length}`},body:audio.subarray(start,end+1)});});
- await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=new TextEncoder().encode(${JSON.stringify(vtt)});export const createStoreClient=()=>({});export const readObject=async()=>new Uint8Array();export const parseManifest=()=>({size:bytes.length});export const readFile=async()=>bytes;export const streamMedia=()=>new Promise(()=>{});`}));
+ await page.route('**/sdk.bundle.js',route=>route.fulfill({contentType:'text/javascript',body:`const bytes=new TextEncoder().encode(${JSON.stringify(vtt)});window.testRelayReads=[];export const createStoreClient=()=>({});export const readObject=async(_client,_servers,hash)=>{window.testRelayReads.push(hash);return new Uint8Array();};export const parseManifest=()=>({size:bytes.length});export const readFile=async()=>bytes;export const streamMedia=()=>new Promise(()=>{});`}));
  const privateFilm={...film,id:'encrypted-entry',title:'加密片源测试',video:'',relay:encrypted.ref,sources:[],subtitles:[]};
  await page.goto('http://127.0.0.1:5173/',{waitUntil:'domcontentloaded'});await page.evaluate(f=>localStorage.setItem('oyt-catalog-v1',JSON.stringify(f)),[{...film,image:'https://media.test/poster.png'},privateFilm]);
  await page.goto('http://127.0.0.1:5173/#/watch/media-test',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);
@@ -197,8 +197,8 @@ try{
  await page.locator('video').evaluate(v=>{v.currentTime=4;v.playbackRate=1.5;});await page.locator('#quality-select').selectOption('720p');await page.waitForFunction(()=>document.querySelector('video').currentSrc.endsWith('/720.mp4')&&document.querySelector('video').readyState>=1&&document.querySelector('video').currentTime>=3.9,null,{timeout:10000}).catch(async e=>{console.log(await page.locator('video').evaluate(v=>({src:v.currentSrc,time:v.currentTime,duration:v.duration,ready:v.readyState,error:v.error?.message,status:document.querySelector('#player-status').textContent})));throw e;});assert.equal(await page.locator('video').evaluate(v=>v.playbackRate),1.5);
  await page.locator('#subtitle-select').selectOption('-1');assert.equal(await page.locator('video').evaluate(v=>v.textTracks[0].mode),'disabled');
  await page.evaluate(()=>document.dispatchEvent(new Event('oyt-public-catalog')));
- assert.equal(await page.locator('#subtitle-select').inputValue(),'-1','Re-rendering preserves a viewer’s manual caption choice');
- assert.equal(await page.locator('track').count(),0);
+ assert.equal(await page.locator('#subtitle-select').inputValue(),'-1','Refreshing the catalog preserves a viewer’s manual caption choice');
+ assert.equal(await page.locator('video').evaluate(video=>video.textTracks[0].mode),'disabled');
  await page.goto('http://127.0.0.1:5173/admin.html#films',{waitUntil:'domcontentloaded'});await page.locator('[data-integrate=offline]').click();await page.locator('[data-edit=media-test]').click();await page.locator('[name=title]').fill('新片名');await page.locator('#film-form button[type=submit]').click();const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('oyt-catalog-v1'))[0]);assert.equal(stored.sources.length,1);assert.equal(stored.subtitles.length,1);
  await page.goto('http://127.0.0.1:5173/admin.html#resources',{waitUntil:'domcontentloaded'});
  assert.equal(await page.locator('[data-tab=resources]').count(),0);
@@ -231,8 +231,15 @@ try{
  assert.equal((await page.evaluate(()=>JSON.parse(localStorage.getItem('oyt-catalog-v1'))[0])).sources.length,0);
  await page.clock.install();
  await page.evaluate(f=>localStorage.setItem('oyt-catalog-v1',JSON.stringify([f])),{...film,relay:ref});
- await page.goto('http://127.0.0.1:5173/#/watch/media-test',{waitUntil:'domcontentloaded'});
+ await page.goto('http://127.0.0.1:5173/#/film/media-test',{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(manifest=>window.testRelayReads?.includes(manifest),ref.manifest);
+ await page.getByRole('link',{name:/立即观看|继续观看/}).click();
  await page.waitForFunction(()=>document.querySelector('#player-status')?.textContent.includes('索引和首段'));
+ assert.deepEqual(await page.evaluate(()=>window.testRelayReads),[ref.manifest],'The watch page reuses the warmed manifest and leaves subtitles until the first frame');
+ assert.equal(await page.locator('#player').evaluate(video=>{
+  document.dispatchEvent(new Event('oyt-public-catalog'));
+  return document.querySelector('#player')===video;
+ }),true,'An unchanged catalog refresh keeps the current player');
  await page.clock.fastForward(26000);
  await page.locator('#retry-playback').waitFor({state:'visible'});
  assert.match(await page.locator('#player-status').textContent(),/首段准备超时/);
