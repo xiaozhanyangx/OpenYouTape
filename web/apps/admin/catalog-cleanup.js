@@ -80,7 +80,8 @@ function incompleteReferenceCheck(hash,error){
  return new Error('无法完整核对其他文件是否共用旧版对象，旧版仍保留。'+detail,{cause:error});
 }
 
-async function protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect}){
+async function protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect,allowUnknown=false}){
+ const unknown=[];
  const magic=new TextEncoder().encode(sdk.C.envelopeMagic);
  let deviceKeys;
  try{deviceKeys=deviceKeyPair(sdk,account);}catch{/* Individual file keys can still be used. */}
@@ -96,13 +97,19 @@ async function protectSharedObjects({sdk,reader,allServers,candidates,account,si
     else if(magic.every((byte,index)=>bytes[index]===byte))await protectEncryptedFile(sdk,reader,allServers,hash,bytes,deviceKeys,protect);
    }));
    signal.throwIfAborted();
-   const failed=results.findIndex(result=>result.status==='rejected');
-   if(failed!==-1)throw incompleteReferenceCheck(hashes[failed],results[failed].reason);
+   for(const [index,result] of results.entries()){
+    if(result.status!=='rejected')continue;
+    const {reason}=result;
+    // 缺少密钥的旧加密文件无法枚举对象；由调用方决定是否跳过
+    if(allowUnknown&&['no-slot','commitment-mismatch'].includes(reason?.code))unknown.push({hash:hashes[index],error:reason});
+    else throw incompleteReferenceCheck(hashes[index],reason);
+   }
   }
  }finally{deviceKeys?.secretKey.fill(0);}
+ return unknown;
 }
 
-export async function releaseRetiredCatalog({sdk,controller,manifest,confirm,onProgress}){
+export async function releaseRetiredCatalog({sdk,controller,manifest,confirm,confirmUnverified,onProgress}){
  if(!hashPattern.test(manifest))throw new Error('旧版片库编号无效');
  const {account,address,servers,resolved}=await controller.assert();
  const signal=controller.abort.signal;
@@ -139,8 +146,13 @@ export async function releaseRetiredCatalog({sdk,controller,manifest,confirm,onP
  const inventory=new Set(listings.flat()),candidates=new Set(inventory);
  candidates.delete(manifest);
  candidates.add(current.target.slice(2));
- await protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect});
+ const unknown=await protectSharedObjects({sdk,reader,allServers,candidates,account,signal,protect,allowUnknown:true});
  if(!objects.size)return {released:[],failed:[],kept:true};
+ if(unknown.length){
+  if(!confirmUnverified)throw incompleteReferenceCheck(unknown[0].hash,unknown[0].error);
+  onProgress(`有 ${unknown.length} 个旧加密文件缺少可用密钥，等待确认…`);
+  if(!await confirmUnverified({files:unknown}))return null;
+ }
  await verifyCurrent();
  if(!await confirm({objects:objects.size,servers:servers.length}))return null;
 

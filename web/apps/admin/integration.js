@@ -633,6 +633,11 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
      message:`将释放旧版片库 ${manifest.slice(0,12)}… 的 ${objects} 个对象。请确认其他站点已停止使用此旧版。每个节点需确认一次钱包签名，共 ${servers} 次，无需 gas。`,
      action:'签名并释放',
     }),
+    confirmUnverified:({files})=>confirmChange({
+     title:'跳过无法核对的旧加密文件？',
+     message:`${files.length} 个旧加密文件缺少可用密钥（${files.slice(0,3).map(file=>file.hash.slice(0,12)+'…').join('、')}${files.length>3?' 等':''}），无法核对共用对象。继续释放可能删除它们仍在使用的对象；这些文件在当前浏览器已无法读取。`,
+     action:'跳过并继续',
+    }),
     onProgress:message=>reportRelease(action,'progress',message),
    });
    if(!result){reportRelease(action,'warning','已取消，旧版仍保留。');return;}

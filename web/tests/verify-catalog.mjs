@@ -150,7 +150,7 @@ async function cleanupFixture({shared=false,behind=false,drift=false,newObject=f
   sessionAuth:()=>({account}),createTapeStore:()=>({check:async()=>({servers:Object.fromEntries(servers.map(server=>[server,{ok:true,missing:0}]))})}),
  };
  const controller={identity,kernel:{},provider,session:{},abort:new AbortController(),assert:async()=>identity};
- return {old,latest,released,authRequests,reads,encryptedFile,unreadableHash,sdk,controller,run:(confirm=async()=>true,manifest=old.manifestObject.sha256)=>releaseRetiredCatalog({sdk,controller,manifest,confirm,onProgress:()=>{}})};
+ return {old,latest,released,authRequests,reads,encryptedFile,unreadableHash,sdk,controller,run:(confirm=async()=>true,manifest=old.manifestObject.sha256,confirmUnverified)=>releaseRetiredCatalog({sdk,controller,manifest,confirm,confirmUnverified,onProgress:()=>{}})};
 }
 
 const savedKeys=new Map();
@@ -176,6 +176,10 @@ assert.deepEqual(inventoryChanged.released,[],'New references appearing during s
 const unknown=await cleanupFixture({unknownEnvelope:true});
 await assert.rejects(unknown.run,/无法完整核对/);
 assert.deepEqual(unknown.authRequests,[],'Unverifiable shared references block deletion before any signature');
+const skipped=await cleanupFixture({encrypted:true});
+assert.equal(await skipped.run(async()=>true,undefined,async()=>false),null,'Declining the skip keeps the old catalog');
+assert.deepEqual(skipped.authRequests,[]);
+assert.deepEqual((await skipped.run(undefined,undefined,async()=>true)).released,servers,'Skipping an unverifiable encrypted file releases the old catalog');
 const retainedEncrypted=await cleanupFixture({encrypted:true});
 await assert.rejects(retainedEncrypted.run,new RegExp(retainedEncrypted.encryptedFile.hash.slice(0,12)+'.*缺少可用密钥'));
 assert.deepEqual(retainedEncrypted.authRequests,[]);
