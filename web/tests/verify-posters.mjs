@@ -94,11 +94,32 @@ try{
    return Uint8Array.from(atob(data),char=>char.charCodeAt(0));
   },
  });
- export const readObject=async(client,servers,hash,options)=>hash==='${ref.manifest}'||hash===catalogHash?new TextEncoder().encode(hash):readEncryptedObject(client,servers,hash,options);
+ export const readObject=async(client,servers,hash,options)=>{
+  if(hash==='${ref.manifest}'){
+   globalThis.testPosterReads=(globalThis.testPosterReads||0)+1;
+   return new TextEncoder().encode(hash);
+  }
+  return hash===catalogHash?new TextEncoder().encode(hash):readEncryptedObject(client,servers,hash,options);
+ };
  export const parseManifest=text=>text===catalogHash?{size:catalogBytes().length,catalog:true}:{size:bytes.length};
  export const readFile=async(_client,_servers,manifest)=>manifest.catalog?catalogBytes():bytes;
  export const readPointer=async()=>({ok:true,conflict:false,signedBy:'holder',pointer:{kind:'manifest',version:1,target:'0x'+catalogHash}});
  `}));
+ await page.goto(preview,{waitUntil:'domcontentloaded'});
+ const initialCatalog=await page.evaluate(({key,film})=>{
+  const previous=localStorage.getItem(key);
+  localStorage.setItem(key,JSON.stringify([film]));
+  return previous;
+ },{key,film});
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelector('.hero-image')?.naturalWidth===1);
+ assert.equal(await page.evaluate(()=>globalThis.testPosterReads),1);
+ await page.waitForFunction(async manifest=>!!await (await caches.open('youtape-posters-v1')).match('/.youtape-cache/posters/'+manifest),ref.manifest);
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelector('.hero-image')?.naturalWidth===1);
+ assert.equal(await page.evaluate(()=>globalThis.testPosterReads||0),0,'Reloads use the stored poster without reading the node');
+ await page.evaluate(({key,initialCatalog})=>localStorage.setItem(key,initialCatalog),{key,initialCatalog});
+ console.log('PASS: viewer posters persist across reloads.');
  await page.goto('http://127.0.0.1:5173/admin.html',{waitUntil:'domcontentloaded'});await page.locator('[data-integrate=wallet-connect]').click();await page.locator('[data-integrate=mode-load]').click();await page.locator('[data-integrate=discover]').click();await page.locator('#circuit-input').selectOption('1.2.0.tape');await page.locator('[data-integrate=connect]').click();await page.locator('.access-wall').waitFor({state:'hidden'});
  const posterFile={name:'poster.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
  await page.goto('http://127.0.0.1:5173/admin.html#films',{waitUntil:'domcontentloaded'});

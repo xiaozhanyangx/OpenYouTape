@@ -49,7 +49,7 @@ function updateAppearance(){
  const logo=document.querySelector('[data-site-logo]');
  logo.removeAttribute('src');
  delete logo.dataset.posterState;
- if(site.logo)logoCleanup=attachPoster(logo,site.logo,undefined,{maxBytes:MAX_LOGO_BYTES});
+ if(site.logo)logoCleanup=attachPoster(logo,site.logo,{maxBytes:MAX_LOGO_BYTES});
 }
 function posterNote(film){
  if(!film.posterRelay)return '';
