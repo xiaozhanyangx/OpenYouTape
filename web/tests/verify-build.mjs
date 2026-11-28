@@ -39,6 +39,14 @@ try{
  assert.ok((await readFile(seoPath('sitemap.xml'),'utf8')).includes('<loc>https://example.com/films/film/</loc>'));
  assert.ok((await readFile(seoPath('robots.txt'),'utf8')).includes('Sitemap: https://example.com/sitemap.xml'));
  assert.ok((await readFile(new URL('../dist/admin/admin.html',import.meta.url),'utf8')).includes('noindex'));
+ const template=asset=>new URL('../dist/admin/release-template/'+asset,import.meta.url);
+ for(const asset of ['app.js','sdk.bundle.js','style.css'])assert.deepEqual(await readFile(template(asset)),await readFile(seoPath(asset)));
+ const templateHtml=await readFile(template('index.html'),'utf8');
+ assert.match(templateHtml,/<!doctype html>/i);
+ assert.ok(!templateHtml.includes('https://example.com'),'The admin template stays portable');
+ assert.deepEqual(JSON.parse(await readFile(template('site-config.json'),'utf8')),{version:1,circuit:'',pointer:'catalog'});
+ await assert.rejects(()=>readFile(template('catalog.json')),error=>error.code==='ENOENT');
+
  assert.notEqual(build('--site-url','https://example.com/subpath').status,0);
  console.log('PASS: independent build outputs, optional scoped snapshot, and public-only catalog.');
 }finally{

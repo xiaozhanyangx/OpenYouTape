@@ -44,6 +44,17 @@ try{
  await page.evaluate(()=>{window.ethereum={on(){},removeListener(){},request:async({method})=>method==='eth_chainId'?'0xc4':['0xowner']};});
  await page.reload({waitUntil:'domcontentloaded'});await page.evaluate(()=>{window.ethereum={on(){},removeListener(){},request:async({method})=>method==='eth_chainId'?'0xc4':['0xowner']};});await page.locator('[data-integrate=wallet-connect]').click();await page.locator('[data-integrate=mode-load]').click();await page.locator('[data-integrate=discover]').click();await page.locator('#circuit-input').selectOption('123.2.0.tape');await page.locator('[data-integrate=offline]').click();
  await page.locator('#public-circuit').selectOption('123.2.0.tape');
+ const fallbackPath='**/release-template/style.css';
+ const fallback=route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><title>Hosting fallback</title></html>'});
+ const downloads=[];
+ const recordDownload=download=>downloads.push(download);
+ page.on('download',recordDownload);
+ await page.route(fallbackPath,fallback);
+ await page.locator('[data-integrate=zip]').click();
+ await page.locator('[data-release-feedback=zip]').getByText(/站点模板文件不完整/).waitFor();
+ assert.equal(downloads.length,0,'An HTML fallback response never becomes an exported CSS file');
+ page.off('download',recordDownload);
+ await page.unroute(fallbackPath,fallback);
  const promise=page.waitForEvent('download',{timeout:15000});await page.locator('[data-integrate=zip]').click();const download=await promise;const bytes=await readFile(await download.path());const files=unzipSync(bytes);assert.deepEqual(Object.keys(files).sort(),['app.js','site-config.json','catalog.json','index.html','sdk.bundle.js','style.css'].sort());assert.ok(!new TextDecoder().decode(files['index.html']).includes('admin.html'));
  const config=JSON.parse(new TextDecoder().decode(files['site-config.json']));assert.deepEqual(config,{version:1,circuit:'123.2.0.tape',pointer:'catalog'});
  const snapshot=JSON.parse(new TextDecoder().decode(files['catalog.json']));

@@ -217,8 +217,15 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  }
  async function readBuiltAsset(path){
   const response=await fetch(path,{cache:'no-store'});
-  if(!response.ok)throw new Error('缺少站点构建文件，请先运行 npm run build');
-  return new Uint8Array(await response.arrayBuffer());
+  if(!response.ok)throw new Error('缺少站点模板文件：'+path+'。请更新或重新部署管理后台后重试。');
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  const prefix=new TextDecoder().decode(bytes.subarray(0,256));
+  const isHtml=/^\s*(?:<!doctype\s+html|<html\b)/i.test(prefix);
+  const expectHtml=path.endsWith('.html');
+  if(!bytes.length||isHtml!==expectHtml||(!expectHtml&&response.headers.get('content-type')?.includes('text/html'))){
+   throw new Error('站点模板文件不完整：'+path+'。请更新或重新部署管理后台后重试。');
+  }
+  return bytes;
  }
  async function files(catalogAccount,session){
   const config=siteConfig(catalogAccount);
