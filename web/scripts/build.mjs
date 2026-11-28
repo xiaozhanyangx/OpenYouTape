@@ -26,7 +26,7 @@ await copyFile('apps/admin/index.html','dist/admin/admin.html');await copyFile('
 const sourceHtml=await readFile('apps/deweb/index.html','utf8');
 await writeFile('dist/admin/index.html',sourceHtml.replace('</head>','<meta name="robots" content="noindex, nofollow"></head>'));
 await copyFile('apps/deweb/style.css','dist/admin/style.css');
-const html=sourceHtml.replace('当前为 Mock 界面原型','公开影片目录');
+const html=sourceHtml;
 await clearPublicSeo();
 if(origin)await writePublicSeo({template:html,origin,films:catalog?JSON.parse(new TextDecoder().decode(catalog)).films:[]});
 else await writeFile('dist/deweb/index.html',html);

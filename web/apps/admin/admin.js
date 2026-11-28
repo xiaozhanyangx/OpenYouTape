@@ -1,6 +1,6 @@
 import '../../shared/theme.js';
 import {startRelayPlayback} from '../../shared/relay-playback.js';
-import {hydratePosters,attachPoster,posterSource,posterMarker} from '../../shared/relay-posters.js';
+import {hydratePosters,attachPoster,posterSource,posterMarker,posterPlaceholder} from '../../shared/relay-posters.js';
 let posterCleanup=()=>{},previewCleanup=()=>{};
 import {setupIntegration} from './integration.js';
 import {removeAsset,resourceEntries} from './resources.js';
@@ -212,6 +212,7 @@ function showPoster(){
  box.append(img);
  if(!file&&ref){
   img.addEventListener('postererror',fail,{once:true});
+  img.src=posterPlaceholder;
   previewCleanup=attachPoster(img,ref);
  }else{
   const url=file?URL.createObjectURL(file):film.image;

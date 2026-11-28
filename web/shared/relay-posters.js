@@ -21,7 +21,10 @@ async function readPoster(ref,maxBytes){
  const promise=(async()=>{const sdk=await import('./sdk.bundle.js');const client=sdk.createStoreClient({mirrors:'auto'});const manifest=sdk.parseManifest(new TextDecoder().decode(await retry(()=>sdk.readObject(client,ref.servers,ref.manifest,{maxBytes:16384}))));if(!Number.isSafeInteger(manifest.size)||manifest.size<=0||manifest.size>maxBytes)throw new Error('图片大小无效');const bytes=await retry(()=>sdk.readFile(client,ref.servers,manifest));if(bytes.length!==manifest.size)throw new Error('图片长度不符');return new Blob([bytes],{type:imageType(bytes)});})();
  cache.set(key,promise);promise.catch(()=>cache.delete(key));if(cache.size>8)cache.delete(cache.keys().next().value);return promise;
 }
-export const posterSource=film=>film.posterRelay?'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7':film.image;
+// 海报读取完成前统一展示的占位图，避免出现空白区域
+const placeholderSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3026"/><stop offset="1" stop-color="#14170f"/></linearGradient></defs><rect width="300" height="400" fill="url(#p)"/><g fill="none" stroke="#5a6452" stroke-width="2" stroke-linejoin="round"><rect x="108" y="164" width="84" height="72" rx="6"/><path d="M108 184h84M126 164v20M174 164v20"/><path d="M141 204l20 12-20 12z" fill="#5a6452" stroke="none"/></g></svg>';
+export const posterPlaceholder='data:image/svg+xml,'+encodeURIComponent(placeholderSvg);
+export const posterSource=film=>film.posterRelay?posterPlaceholder:film.image;
 export const posterMarker=film=>film?.posterRelay?`data-relay-poster="${film.id}"`:'';
 export function attachPoster(element,ref,{maxBytes=Number.MAX_SAFE_INTEGER}={}){
  if(ref.envelope){element.dataset.posterState='locked';element.title='海报等待发布公开版本';return ()=>{};}
