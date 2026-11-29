@@ -9,6 +9,7 @@ import {adminAssets,releaseFiles as buildReleaseFiles} from '../../shared/site-f
 import {catalogToolsView,websiteView} from './publish-view.js';
 import {hasHostedWallet,publishHosted,refundHosted} from './hosted-publish.js';
 import {confirmedPublishChain} from './publish-chain.js';
+import {enablePublicAccess,inspectPublicAccess} from './public-access.js';
 import {encryptedRefs} from '../../shared/media.js';
 import {withOriginalFile} from './public-migration.js';
 import {MAX_LOGO_BYTES,readManagedSite,validateSiteSettings,writeManagedSite} from '../../shared/site-settings.js';
@@ -61,7 +62,7 @@ async function withContainerLock(scope,identity,task){
 export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteLoading,confirmChange,batchRunning}){
  let sdk,controller,plan,releaseFiles,busy=false,local=false,sessionTimer,choices=[],selectedCircuit='',scanNote='',loginAbort,manualCircuit='',walletAddress='',inputMode='load';
  let restoreAbort,retryRestore=false;
- let siteAddress='';
+ let siteAddress='',publicAccess;
  let includeAdmin=false;
  let usage,uploadDraft,logoCleanup=()=>{};
  const releaseFeedback=new Map();
@@ -138,7 +139,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   connectionSignal.throwIfAborted();
   if(verified.some(Boolean))rememberCircuits(address,verified);
  }
- function invalidate(){sessionStorage.removeItem(SESSION_KEY);walletAddress='';choices=[];selectedCircuit='';scanNote='';plan=null;releaseFiles=null;siteAddress='';usage=null;uploadDraft=null;releaseFeedback.clear();clearTimeout(sessionTimer);local=false;status('管理会话已锁定，请重新核验钱包。');panel();}
+ function invalidate(){sessionStorage.removeItem(SESSION_KEY);walletAddress='';choices=[];selectedCircuit='';scanNote='';plan=null;releaseFiles=null;siteAddress='';publicAccess=null;usage=null;uploadDraft=null;releaseFeedback.clear();clearTimeout(sessionTimer);local=false;status('管理会话已锁定，请重新核验钱包。');panel();}
  // 刷新免签：会话存 sessionStorage，仅本标签页有效；锁定、账户切换、过期或关闭标签页即失效
  function remember(){const session=controller?.session,identity=controller?.identity;if(!session||!identity)return;try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({address:identity.address,servers:identity.servers,session:{...session,privateKey:encodeKey(session.privateKey)}}));}catch{}}
  function scheduleExpiry(active){
@@ -277,7 +278,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   const site=identity?readManagedSite(identity.account):null;
   workspace.innerHTML=workspace.dataset.area==='catalog'
    ?catalogToolsView({films:getFilms(),identity,busy,siteDirty:site?.dirty,retiredCount:identity?retiredCatalogs(identity.account).length:0})
-   :websiteView({identity,options:options(),plan,busy,siteAddress,hasHostedWallet:hasHostedWallet(identity),includeAdmin,site:site?.settings,siteDirty:site?.dirty,siteLoading:siteLoading()});
+   :websiteView({identity,options:options(),plan,busy,siteAddress,access:publicAccess,hasHostedWallet:hasHostedWallet(identity),includeAdmin,site:site?.settings,siteDirty:site?.dirty,siteLoading:siteLoading()});
   const logo=workspace.querySelector('[data-site-logo-preview]');
   if(logo)logoCleanup=attachPoster(logo,site.settings.logo,{maxBytes:MAX_LOGO_BYTES});
   paintReleaseFeedback();
@@ -549,8 +550,9 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  document.addEventListener('click',async e=>{const button=e.target.closest('[data-integrate]');if(!button)return;const action=button.dataset.integrate;if(action==='retry-restore'){await restore();return;}if(action==='cancel-login'){const reason=new Error('已取消本次连接或查询，可以重新尝试。');loginAbort?.abort(reason);controller?.lock(false,reason);status('已取消连接或查询，可以重新尝试。');return;}if(action==='offline'){stopRestore();sessionStorage.removeItem(SESSION_KEY);controller?.lock(false);local=true;selectCatalog();status();return;}if(action==='lock'){stopRestore();local=false;sessionStorage.removeItem(SESSION_KEY);if(controller?.identity)controller.lock();else status();wall.querySelector('[data-integrate=wallet-connect]')?.focus();return;}if(action==='reload-catalog'){if(controller?.identity)activateCatalog();return;}if(action==='copy-site'){try{await navigator.clipboard.writeText(siteAddress);button.textContent='已复制';}catch{button.textContent='请选中地址复制';}return;}if(busy)return;if(action==='mode-load'||action==='mode-manual'){inputMode=action==='mode-load'?'load':'manual';status();return;}const circuit=document.querySelector('#circuit-input')?.value.trim();
  if(action==='refresh-storage'){await refreshUsage();document.querySelector('[data-integrate=refresh-storage]')?.focus({preventScroll:true});return;}
  const isPublishing=action==='publish'||action==='publish-hosted';
+ const isPublicAccess=action==='check-public-access'||action==='enable-public-access';
  let lastPublishedPath;
- const isRelease=isPublishing||['catalog','catalog-cleanup','pull-catalog','zip','plan','refund-hosted','save-upload-nodes'].includes(action);
+ const isRelease=isPublishing||isPublicAccess||['catalog','catalog-cleanup','pull-catalog','zip','plan','refund-hosted','save-upload-nodes'].includes(action);
  busy=true;button.disabled=true;
  if(isRelease)for(const control of document.querySelectorAll('#publication-workspace button[data-integrate], #publication-workspace #public-circuit, #publication-workspace #include-admin'))control.disabled=true;
  const isDirectLogin=action==='manual-connect'||action==='recent-connect';
@@ -722,6 +724,25 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   plan=null;releaseFiles=null;releaseFeedback.delete('plan');
   siteAddress='tape://'+identity.account+'/';
   reportRelease('publish','success','网页发布完成，已读回核验。'+(action==='publish-hosted'?' 可将临时钱包剩余的 gas 退回主钱包。':''));
+  try{
+   const access=await inspectPublicAccess(session);
+   if(!signal.aborted)publicAccess=access;
+  }catch{
+   if(!signal.aborted)reportRelease('public-access','error','网页已发布，暂未读到公开状态。可以重新检查。');
+  }
+ }
+ if(isPublicAccess){
+  const session=controller;
+  if(!session?.identity)throw new Error('请先连接电路持有人钱包');
+  const {signal}=session.abort;
+  reportRelease('public-access','progress',action==='enable-public-access'?'正在重新核对费用，随后请在钱包确认。':'正在读取链上公开状态。');
+  const access=action==='enable-public-access'
+   ? await enablePublicAccess(session,publicAccess)
+   : await inspectPublicAccess(session);
+  signal.throwIfAborted();
+  publicAccess=access;
+  if(access.status==='open')siteAddress='tape://'+session.identity.account+'/';
+  reportRelease('public-access',access.quoteChanged?'error':'success',access.quoteChanged?'报价已更新，请核对后再确认。':access.status==='open'?'已核对链上公开有效期。':'已读取链上公开状态。');
  }
  if(action==='refund-hosted'){
   const session=controller;
@@ -735,7 +756,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   let message=error.code===4001?'已取消钱包操作。':error.code===-32002?'钱包中有等待确认的请求，请打开钱包处理后重试。':error.code===4902?'请在钱包添加 X Layer 主网（Chain ID 196）后重试。':error.message||'操作失败';
   if(lastPublishedPath&&/^写完后/.test(message))message=lastPublishedPath+' · '+message;
   if(isPublishing){plan=null;releaseFiles=null;releaseFeedback.delete('plan');}
-  if(isRelease)reportRelease(isPublishing?'publish':action,'error',message+(isPublishing?' 请检查钱包交易状态，再生成发布计划继续。':''));
+  if(isRelease)reportRelease(isPublishing?'publish':isPublicAccess?'public-access':action,'error',message+(isPublishing?' 请检查钱包交易状态，再生成发布计划继续。':''));
   else status(message);
  }finally{clearTimeout(directTimer);busy=false;button.disabled=false;if(isRelease){
   panel();

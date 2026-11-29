@@ -1,5 +1,6 @@
 import {icon} from './login-view.js';
 import {DEFAULT_SITE_TITLE,DEFAULT_SITE_COLOR} from '../../shared/site-settings.js';
+import {PUBLIC_ACCESS_MONTHS} from './public-access.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
@@ -66,6 +67,21 @@ function confirmStep({plan,blocked,siteAddress,hasHostedWallet}){
 
 function step(title,body,active){return `<li class="release-step" ${active?'aria-current="step"':''}><h3>${title}</h3>${body}</li>`;}
 
+function publicAccessStep({access,blocked}){
+ const check=`<button type="button" class="button glass" data-integrate="check-public-access" ${blocked?'disabled':''}>检查公开状态</button>`;
+ return `<div class="release-step-body">
+  ${access?.status==='open'? `<p>已开启公开访问 · 有效期至 ${esc(access.until)}</p>`
+   :access?.status==='unpaid'? `<p>开启后，任何人都能通过 ${esc(access.name)} 打开这个网站。</p>
+    <p>时长 ${PUBLIC_ACCESS_MONTHS} 个月 · 合约费用 ${esc(access.fee)} · 预计有效期至 ${esc(access.estimatedUntil)}</p>`
+   :`<p>${access?.status==='unpublished'?'请先发布链上网站。':'发布网站后，检查电路是否已开启公开访问。'}</p>`}
+  <div class="release-step-actions">
+   ${access?.status==='unpaid'?`<button type="button" class="button primary" data-integrate="enable-public-access" ${blocked?'disabled':''}>开启公开访问 ${icon('arrow')}</button>`:''}
+   ${check}
+  </div>
+  ${feedback('public-access')}
+ </div>`;
+}
+
 function hero({title,copy,target,identity}){
  return `<header class="release-hero">
   <div><h1>${title}</h1><p>${copy}</p></div>
@@ -107,7 +123,7 @@ function siteSettingsForm({site,dirty,blocked,loading,loadFailed}){
  </section>`;
 }
 
-export function websiteView({identity,options,plan,busy,siteAddress,hasHostedWallet,includeAdmin,site,siteDirty,siteLoading}){
+export function websiteView({identity,options,plan,busy,siteAddress,access,hasHostedWallet,includeAdmin,site,siteDirty,siteLoading}){
  const blocked=busy||!identity;
  const stage=plan?'confirm':siteAddress?'done':'plan';
  return `${hero({title:'网站发布',copy:'DeWEB 发布和静态网站 ZIP 都会附带片库。观众先看到随站发布的片库，再从 TapeRelay 检查新版本。',target:'片库电路',identity})}
@@ -120,6 +136,7 @@ export function websiteView({identity,options,plan,busy,siteAddress,hasHostedWal
    <ol class="release-steps">
     ${step('检查发布计划',planStep({plan,blocked,siteAddress,active:stage==='plan'}),stage==='plan')}
     ${step('确认链上发布',confirmStep({plan,blocked,siteAddress,hasHostedWallet}),stage==='confirm')}
+    ${step('开启公开访问',publicAccessStep({access,blocked}),!plan&&access?.status==='unpaid')}
    </ol>
   </section>
   <section class="release-panel release-workflow" aria-labelledby="static-release-heading">

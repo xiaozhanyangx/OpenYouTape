@@ -165,7 +165,7 @@ try{
  assert.equal(await page.getByRole('region',{name:'节点对象'}).count(),0);
  await page.locator('[data-tab=website]').click();
  assert.equal(await appearance.getByLabel('站点标题').inputValue(),siteTitle);
- assert.deepEqual(await page.locator('.release-step h3').allTextContents(),['检查发布计划','确认链上发布']);
+ assert.deepEqual(await page.locator('.release-step h3').allTextContents(),['检查发布计划','确认链上发布','开启公开访问']);
  assert.equal(await page.locator('.release-step[aria-current=step] h3').innerText(),'检查发布计划');
  assert.equal(await page.locator('[data-integrate=publish]').isDisabled(),true);
  await page.locator('[data-integrate=plan]').click();await page.getByText('查看容器和文件清单').waitFor();

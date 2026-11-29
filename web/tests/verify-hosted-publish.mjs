@@ -3,6 +3,7 @@ import {Interface,Transaction,ZeroAddress,hexlify,sha256} from 'ethers';
 import {executeSitePublish,planSitePublish} from '@taperelay/client';
 import {hasHostedWallet,publishHosted,refundHosted} from '../apps/admin/hosted-publish.js';
 import {confirmedPublishChain} from '../apps/admin/publish-chain.js';
+import {enablePublicAccess,inspectPublicAccess} from '../apps/admin/public-access.js';
 
 const abi=new Interface([
  'function fileInfo(address,string) view returns(uint32,string,bytes32,uint40,uint256)',
@@ -142,4 +143,46 @@ assert.equal(pinnedTag,'latest');
 await walletChain.send({});
 await walletChain.call({});
 assert.equal(pinnedTag,'0x123','Wallet mode reads at the receipt block as well');
+
+const publicAbi=new Interface(['function monthlyFee() view returns(uint256)','function bind(string,address,uint256) payable','function paidUntil(bytes32,address) view returns(uint40)']);
+const publicName='1405.2.265.tape',publicUntil=Math.floor(Date.now()/1000)+360*86400;
+let fee=0n,submissions=0,publicStatus='unpaid',paths=['index.html'];
+const publicIdentity={address:owner,account:publicName,resolved:{container}};
+const session={
+ abort:new AbortController(),
+ assert:async()=>publicIdentity,
+ kernel:{
+  networks:[{chainId:196,binding:registry}],
+  resolve:async()=>({status:publicStatus,chainId:196,holder:owner,container,paidUntil:publicStatus==='ok'?BigInt(publicUntil):0n}),
+  manifest:async()=>({paths}),
+ },
+ chain:async()=>({
+  call:async(tx,tag)=>{
+   assert.equal(tx.to,registry);
+   const {name,args}=publicAbi.parseTransaction(tx);
+   if(name==='monthlyFee')return publicAbi.encodeFunctionResult(name,[fee]);
+   if(name==='bind'){
+    assert.deepEqual([...args],[publicName,container,12n]);
+    assert.equal(tx.from,owner);
+    assert.equal(BigInt(tx.value),12n*fee);
+    return '0x';
+   }
+   assert.equal(tag,'0x456');
+   return publicAbi.encodeFunctionResult(name,[publicUntil]);
+  },
+  send:async tx=>{assert.equal(tx.value,12n*fee);submissions++;publicStatus='ok';return {blockNumber:'0x456'};},
+ }),
+};
+paths=[];
+assert.equal((await inspectPublicAccess(session)).status,'unpublished');
+paths=['index.html'];
+const zeroQuote=await inspectPublicAccess(session);
+assert.equal(zeroQuote.feeWei,'0');
+fee=2n;
+const refreshed=await enablePublicAccess(session,zeroQuote);
+assert.equal(refreshed.quoteChanged,true);
+assert.equal(submissions,0);
+assert.equal((await enablePublicAccess(session,refreshed)).status,'open');
+assert.equal((await enablePublicAccess(session,refreshed)).status,'open');
+assert.equal(submissions,1,'Already public does not submit another bind');
 console.log('PASS: scoped delegated publish, two owner transactions, no duplicate writes on resume, refund, and existing operator protection.');
