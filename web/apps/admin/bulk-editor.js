@@ -4,7 +4,7 @@ const resources=[
  {kind:'subtitle',label:'字幕',accept:'.srt,.vtt,text/vtt'},
 ];
 
-export function createBulkEditor({getSession,canStart,getFilmCount,upload,saveFilm,publish,readDuration,onStateChange}){
+export function createBulkEditor({getSession,canStart,getFilmCount,upload,saveFilm,confirmPublish,publish,readDuration,onStateChange}){
  const element=document.createElement('section');
  element.className='editor-page bulk-editor';
  element.setAttribute('aria-labelledby','bulk-heading');
@@ -16,7 +16,7 @@ export function createBulkEditor({getSession,canStart,getFilmCount,upload,saveFi
     <tbody></tbody>
    </table></div>
    <div class="bulk-row-actions"><button type="button" class="button glass" data-bulk-add>＋ 添加一行</button></div>
-   <div class="bulk-footer"><div><p class="bulk-summary" role="status"></p><p class="field-note">成功的影片将自动上架，并在队列结束后同步到公开片库。请保持此标签页打开。</p></div>
+   <div class="bulk-footer"><div><p class="bulk-summary" role="status"></p><p class="field-note">上传完成后，可选择把成功的影片同步到公开片库。请保持此标签页打开。</p></div>
     <button type="submit" class="button primary">批量上传</button>
    </div>
   </form>`;
@@ -123,7 +123,7 @@ export function createBulkEditor({getSession,canStart,getFilmCount,upload,saveFi
      succeeded++;
      const notes=[durationMissing?'请核对影片时长':'',partialNodes.size?'部分节点副本待补':''].filter(Boolean);
      row.savedMessage='已上架'+(notes.length?' · '+notes.join(' · '):'');
-     status(row,'已保存 · 等待更新片库','success');
+     status(row,'已保存到本地片库','success');
      row.uploaded.clear();
      for(const input of row.node.querySelectorAll('[type=file]'))input.value='';
     }catch(error){
@@ -133,12 +133,20 @@ export function createBulkEditor({getSession,canStart,getFilmCount,upload,saveFi
     }finally{row.progress.hidden=true;}
    }
    if(needsPublish){
+    const added=succeeded?'本次新增 '+succeeded+' 部。':'';
+    const errors=failed?' '+failed+' 行失败，可修正后重试。':'';
+    const message=succeeded?added+errors+'更新后，观众可以看到已上架的影片。':'已上传的影片可同步到公开片库。';
+    const accepted=await confirmPublish(message);
+    session.throwIfAborted();
+    if(!accepted){
+     needsPublish=false;
+     summary.textContent=added+errors+'可稍后在影片管理更新片库。';
+     return;
+    }
     const outcome=await publish(session,(_tone,message)=>{summary.textContent=message;});
     needsPublish=!outcome.complete;
     if(!outcome.complete){summary.textContent=outcome.message+' 可重试更新片库。';return;}
     for(const row of rows)if(row.done)status(row,row.savedMessage,'success');
-    const added=succeeded?'本次新增 '+succeeded+' 部。':'';
-    const errors=failed?' '+failed+' 行失败，可修正后重试。':'';
     summary.textContent='片库已更新。'+added+errors;
    }else if(failed)summary.textContent=`${failed} 行失败，可修正后重试。`;
   }catch(error){

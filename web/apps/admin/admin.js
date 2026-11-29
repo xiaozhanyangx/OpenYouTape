@@ -113,7 +113,8 @@ function makeBulkEditor(){
   getFilmCount:()=>films.length,
   upload:options=>integration.uploadFilmAsset(options),
   saveFilm:(film,session)=>circuit===catalogCircuit&&integration.uploadSignal()===session&&save([...films,film]),
-  publish:(session,feedback)=>integration.publishBatchCatalog(session,feedback),
+  confirmPublish:confirmCatalogUpdate,
+  publish:(session,feedback)=>integration.publishCatalogFromUpload(session,feedback),
   readDuration:readVideoMinutes,
   onStateChange:syncUploadControls,
  });
@@ -539,15 +540,23 @@ function saveEditorInfo(){
 function leaveEditor(){
  location.hash=editorReturn;
 }
-async function confirmChange({title,message,action}){
+async function confirmChange({title,message,action,cancel='取消',primary=false}){
  const dialog=document.querySelector('#confirm-dialog');
  if(dialog.open)return false;
  dialog.querySelector('#confirm-title').textContent=title;
  dialog.querySelector('#confirm-copy').textContent=message;
- dialog.querySelector('[value=yes]').textContent=action;
+ const confirm=dialog.querySelector('[value=yes]');
+ confirm.textContent=action;
+ confirm.classList.toggle('danger',!primary);
+ confirm.classList.toggle('primary',primary);
+ dialog.querySelector('[value=cancel]').textContent=cancel;
  dialog.returnValue='';
  dialog.showModal();
  return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='yes'),{once:true}));
+}
+
+function confirmCatalogUpdate(message){
+ return confirmChange({title:'现在更新公开片库？',message,action:'更新片库',cancel:'稍后更新',primary:true});
 }
 
 async function deleteEditorFilm(id,button){
@@ -632,16 +641,26 @@ function enqueueEditorUpload(kind){
 
 async function drainEditorUploads(){
  if(activeUpload)return;
+ const session=integration.uploadSignal(),visit=catalogVisit;
+ let videoUploaded=false;
  while(queuedUploads.length){
   const upload=queuedUploads.shift();
   activeUpload=upload;
   try{
-   await runEditorUpload(upload);
+   if(await runEditorUpload(upload)&&upload.kind==='video')videoUploaded=true;
   }finally{
    activeUpload=null;
   }
  }
  syncUploadControls();
+ const sameCatalog=()=>visit===catalogVisit&&session===integration.uploadSignal()&&!session?.aborted;
+ if(!videoUploaded||!sameCatalog())return;
+ if(!await confirmCatalogUpdate('视频已上传。更新后，观众可以看到已上架影片的最新资源。草稿可在上架后再更新。')||!sameCatalog())return;
+ try{
+  await integration.publishCatalogFromUpload(session,(_tone,message)=>toast(message));
+ }catch(error){
+  if(sameCatalog())toast((error.message||'片库更新失败。')+' 可在影片管理重试。');
+ }
 }
 
 async function runEditorUpload(upload){
@@ -650,7 +669,7 @@ async function runEditorUpload(upload){
  bars.append(waiting);
  uploadStatus(upload,original?'正在准备上传原始片源…':'正在准备上传…');
  syncUploadControls();
- let feedback='';
+ let feedback='',uploaded=false;
  try{
   signal.throwIfAborted();
   if(circuit!==catalogCircuit)throw new Error('片库已切换，已停止此上传任务。');
@@ -687,11 +706,13 @@ async function runEditorUpload(upload){
   const outcome='公开上传完成，引用已写入本地片库。'+(incomplete.length?` 待补副本 · ${incomplete.join('、')}。可点击「检查并补齐副本」。`:'');
   const durationNote=duration!=null?` 已保存时长 ${duration} 分钟。`:' 未能读取时长，已保留原有值。';
   feedback=outcome+(original?durationNote:'');
+  uploaded=true;
  }catch(error){
   feedback=error.message||'上传失败';
  }
  uploadStatus(upload,feedback);
  if(viewingUpload(upload))renderEditorResources({preserveUploadStatus:true});
+ return uploaded;
 }
 editor.addEventListener('change',event=>{
  const input=event.target;

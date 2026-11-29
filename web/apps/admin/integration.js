@@ -473,7 +473,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   feedback(complete?'success':'warning',message);
   return {complete,message};
  }
- async function publishBatchCatalog(signal,feedback){
+ async function publishCatalogFromUpload(signal,feedback){
   signal.throwIfAborted();
   if(controller?.abort.signal!==signal)throw new Error('片库已切换，请重新开始。');
   if(busy)throw new Error('管理后台正在执行其他操作，请稍后重试更新片库。');
@@ -627,7 +627,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  }
  if(action==='pull-catalog')await pullPublishedCatalog();
  if(action==='catalog'){
-  if(batchRunning())throw new Error('批量队列结束后会自动更新片库。');
+  if(batchRunning())throw new Error('请等批量上传操作完成后再更新片库。');
   await publishCatalog();
  }
  if(action==='catalog-cleanup'){
@@ -774,5 +774,5 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&controller?.identity)controller.assert().catch(()=>{});});
  void restore();
  panel();
- return {catalogChanged(){if(releaseFeedback.get('catalog')?.tone==='success')releaseFeedback.delete('catalog');},deleteFilm,uploadResource,uploadFilmAsset,publishBatchCatalog,convertResource,ready:()=>!!controller?.identity,uploadSignal:()=>controller?.identity?controller.abort.signal:null};
+ return {catalogChanged(){if(releaseFeedback.get('catalog')?.tone==='success')releaseFeedback.delete('catalog');},deleteFilm,uploadResource,uploadFilmAsset,publishCatalogFromUpload,convertResource,ready:()=>!!controller?.identity,uploadSignal:()=>controller?.identity?controller.abort.signal:null};
 }

@@ -289,6 +289,12 @@ try{
  assert.equal(await page.locator('[data-upload-resource=subtitle]').isEnabled(),true);
  await page.locator('[data-upload-resource=subtitle]').click();
  await page.evaluate(()=>window.finishTestUpload());
+ const updatePrompt=page.getByRole('dialog',{name:'现在更新公开片库？'});
+ await updatePrompt.waitFor();
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),pointerKey),pointerBefore);
+ await updatePrompt.getByRole('button',{name:'稍后更新',exact:true}).click();
+ await updatePrompt.waitFor({state:'hidden'});
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),pointerKey),pointerBefore);
  await page.locator('#subtitle-resource-status').getByText('公开上传完成',{exact:false}).waitFor();
  assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['queued.mp4','poster.png','captions.vtt']);
  const edited=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).find(film=>film.id==='visible'),scopeKey);
@@ -314,6 +320,10 @@ try{
  assert.equal(await batch.nth(1).locator('.bulk-row-status').innerText(),'排队中');
  assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['queued.mp4']);
  await page.evaluate(()=>window.finishTestUpload());
+ await updatePrompt.waitFor();
+ assert.match(await updatePrompt.innerText(),/1 部.*1 行失败/);
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),pointerKey),pointerBefore);
+ await updatePrompt.getByRole('button',{name:'更新片库',exact:true}).click();
  await page.locator('.bulk-summary').getByText('1 行失败',{exact:false}).waitFor();
  assert.match(await batch.nth(0).locator('.bulk-row-status').innerText(),/模拟海报上传失败/);
  const publishedTitles=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('test-catalog-bytes')).films.map(film=>film.title));
@@ -321,13 +331,26 @@ try{
  assert.ok(!(await publishedTitles()).includes('批量第一部'));
  await page.evaluate(()=>{window.testUploadOrder=[];window.failBatchPoster=false;localStorage.setItem('test-pull-unavailable','1');});
  await page.getByRole('button',{name:'批量上传',exact:true}).click();
+ await updatePrompt.getByRole('button',{name:'更新片库',exact:true}).click();
  await page.locator('.bulk-summary').getByText('已保存的影片可重试更新片库',{exact:false}).waitFor();
  assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),['batch-poster.png'],'Retry reuses completed files and skips published rows');
  await page.evaluate(()=>{window.testUploadOrder=[];localStorage.removeItem('test-pull-unavailable');});
  await page.getByRole('button',{name:'继续上传并更新片库',exact:true}).click();
+ await updatePrompt.getByRole('button',{name:'更新片库',exact:true}).click();
  await page.locator('.bulk-summary').getByText('片库已更新。',{exact:true}).waitFor();
  assert.deepEqual(await page.evaluate(()=>window.testUploadOrder),[],'Retrying publication never reuploads completed assets');
  for(const name of ['批量第一部','批量第二部'])assert.equal((await publishedTitles()).filter(title=>title===name).length,1);
+
+ await page.getByRole('button',{name:'添加一行'}).click();
+ await batch.nth(2).getByRole('textbox',{name:'第 3 行片名'}).fill('稍后发布的影片');
+ await batch.nth(2).locator('[data-file=video]').setInputFiles({name:'batch-later.mp4',mimeType:'video/mp4',buffer:Buffer.from('test')});
+ const catalogBeforeSkip=await publishedTitles();
+ await page.getByRole('button',{name:'批量上传',exact:true}).click();
+ await updatePrompt.getByRole('button',{name:'稍后更新',exact:true}).click();
+ await page.locator('.bulk-summary').getByText('可稍后在影片管理更新片库',{exact:false}).waitFor();
+ assert.deepEqual(await publishedTitles(),catalogBeforeSkip,'Skipping preserves the online catalog');
+ assert.equal(await batch.nth(2).locator('.bulk-row-status').innerText(),'已保存到本地片库');
+ assert.ok(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).some(film=>film.title==='稍后发布的影片'),scopeKey));
 
  await page.locator('[data-tab=films]').click();
  const remove=page.getByRole('button',{name:'删除签名更新的影片',exact:true});
