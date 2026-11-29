@@ -323,9 +323,9 @@
 .release-plan table{min-width:0;width:100%;table-layout:fixed;white-space:normal}
 .release-plan :is(th,td){text-align:left;padding:6px 4px;overflow-wrap:anywhere;font-size:11px;color:var(--release-muted);background:none;border-color:var(--release-line)}
 .release-plan :is(th,td):first-child{width:55%;color:var(--release-ink)}
-.release-address{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
-.release-address p{flex-basis:100%}
-.release-address .text-link{color:var(--release-accent)}
+.release-address{display:grid;gap:4px}
+.release-address-copy{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+.release-address .text-link{color:var(--release-accent);overflow-wrap:anywhere}
 .release-backup{padding:18px;display:grid;gap:8px}
 .release-backup h2{font-size:16px;margin:0}
 .release-backup-actions{margin:4px 0 0}

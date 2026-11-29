@@ -35,6 +35,19 @@ function planStep({plan,blocked,siteAddress,active}){
  </div>`;
 }
 
+function publishedAddress(siteAddress){
+ const circuit=/^tape:\/\/(\d+\.2\.\d+)\.tape\/$/.exec(siteAddress)?.[1];
+ const host=circuit?.replaceAll('.','-');
+ const gateway=host?'https://'+host+'.tapekit.org':'';
+ return `<div class="release-address">
+  ${gateway?`<p>在浏览器打开，检查首页和播放：</p>
+  <p>官方网关：<a class="text-link" href="${gateway}" target="_blank" rel="noopener">${gateway}</a></p>
+  <p>或用其他第三方网关，格式：<code>https://${host}.XXX.XXX</code></p>`:''}
+  <p>${gateway?'或':''}在 DeWEB 浏览器中打开</p>
+  <div class="release-address-copy"><code>${esc(siteAddress)}</code><button type="button" class="text-link" data-integrate="copy-site">复制地址</button></div>
+ </div>`;
+}
+
 function confirmStep({plan,blocked,siteAddress,hasHostedWallet}){
  const canHost=plan?.txs>1;
  return `<div class="release-step-body">
@@ -45,7 +58,7 @@ function confirmStep({plan,blocked,siteAddress,hasHostedWallet}){
    <button type="button" class="button ${canHost?'glass':'primary'}" data-integrate="publish" ${blocked||!plan?'disabled':''}>${canHost?'逐笔确认':'确认发布'} ${icon('arrow')}</button>
   </div>`}
   ${feedback('publish')}
-  ${siteAddress?`<div class="release-address"><p>在 DeWEB 浏览器中打开，检查首页和播放。</p><code>${esc(siteAddress)}</code><button type="button" class="text-link" data-integrate="copy-site">复制地址</button></div>`:''}
+  ${siteAddress?publishedAddress(siteAddress):''}
   ${hasHostedWallet?`<div class="release-step-actions"><button type="button" class="button glass" data-integrate="refund-hosted" ${blocked?'disabled':''}>退回托管余额</button><span>退回当前主钱包</span></div>`:''}
   ${feedback('refund-hosted')}
  </div>`;

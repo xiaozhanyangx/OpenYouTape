@@ -178,7 +178,11 @@ try{
  await page.getByRole('button',{name:'切换到夜间模式'}).click();await page.screenshot({path:'screenshots/catalog-publishing-desktop-dark.png',fullPage:true});
  await page.getByRole('button',{name:'切换到日间模式'}).click();
  await page.locator('[data-integrate=publish]').click();await page.locator('[data-release-feedback=publish]').filter({hasText:'已读回核验'}).waitFor();
- assert.equal(await page.locator('.release-address code').innerText(),'tape://123.2.0.tape/');
+ const published=page.locator('.release-address');
+ assert.equal(await published.getByRole('link').getAttribute('href'),'https://123-2-0.tapekit.org');
+ assert.ok((await published.textContent()).includes('https://123-2-0.XXX.XXX'));
+ assert.equal(await published.getByRole('button',{name:'复制地址'}).isVisible(),true);
+ assert.equal(await published.locator('.release-address-copy code').innerText(),'tape://123.2.0.tape/');
  assert.equal(await page.locator('[data-integrate=catalog]').count(),0,'DeWEB publishing omits the catalog step');
  const embedded=JSON.parse(await page.evaluate(()=>localStorage.getItem('test-deployed')));
  assert.equal(embedded.circuit,firstAccount);
