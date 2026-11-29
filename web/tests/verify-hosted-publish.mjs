@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {Interface,Transaction,ZeroAddress,hexlify,sha256} from 'ethers';
 import {executeSitePublish,planSitePublish} from '@taperelay/client';
 import {hasHostedWallet,publishHosted,refundHosted} from '../apps/admin/hosted-publish.js';
+import {confirmedPublishChain} from '../apps/admin/publish-chain.js';
 
 const abi=new Interface([
  'function fileInfo(address,string) view returns(uint32,string,bytes32,uint40,uint256)',
@@ -19,7 +20,7 @@ const identity={address:owner,account:'123.2.0.tape',resolved:{container}};
 const storage=new Map(),entries=new Map(),receipts=new Map(),stages=[];
 globalThis.sessionStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
 let operator=ZeroAddress,expires=0n,fallback='',nonce=0,balance=0n,refunded=0n;
-let grants=0,funds=0,uploads=0,loseAck=true;
+let grants=0,funds=0,uploads=0,loseAck=true,pinnedReads=0,delayBlock=true;
 const accountEquals=(a,b)=>a.toLowerCase()===b.toLowerCase();
 const chain={
  async call({to,data,from}){
@@ -67,7 +68,7 @@ const rpc={
   assert.equal(tx.chainId,196n);
   assert.equal(tx.nonce,nonce++);
   balance-=tx.gasLimit*tx.gasPrice+tx.value;
-  receipts.set(tx.hash,{status:1});
+  receipts.set(tx.hash,{status:1,blockNumber:nonce});
   if(tx.data==='0x'){
    assert.ok(accountEquals(tx.to,owner),'Unused gas returns to the authenticated holder');
    refunded=tx.value;
@@ -90,7 +91,14 @@ const rpc={
   return tx.hash;
  },
  getBalance:async()=>balance,
- call:async({to})=>{
+ call:async({to,data,blockTag})=>{
+  if(to===registry){
+   if(blockTag==='latest'||blockTag===undefined)return chain.call({to,data});
+   assert.equal(BigInt(blockTag),BigInt(nonce));
+   pinnedReads++;
+   if(delayBlock){delayBlock=false;throw new Error('header not found');}
+   return chain.call({to,data});
+  }
   assert.equal(to,'0x420000000000000000000000000000000000000f');
   return '0x'+'0'.repeat(64);
  },
@@ -108,11 +116,13 @@ await assert.rejects(async()=>publishHosted({...params,plan:await makePlan()}),/
 assert.equal(hasHostedWallet(identity),true);
 assert.deepEqual(stages,['authorize','fund']);
 assert.equal((await makePlan()).txs,2);
-await publishHosted({...params,plan:await makePlan()});
+const confirmed=await publishHosted({...params,plan:await makePlan()});
 assert.equal(grants,1,'Resume reuses the existing temporary permission');
 assert.equal(funds,1,'Resume never funds the same batch twice');
 assert.equal(uploads,3,'A transaction already included on-chain is not resubmitted');
 assert.equal((await makePlan()).txs,0);
+assert.ok(pinnedReads>1,'Verification reads confirmed blocks, including after a retry');
+assert.equal((await planSitePublish({chain:confirmed,registry,container,files})).txs,0);
 assert.equal(entries.get('index.html').data,hexlify(files[0].bytes));
 assert.equal(await refundHosted({identity,assertActive:()=>{},rpc}),refunded);
 assert.ok(refunded>0n);
@@ -122,4 +132,14 @@ files[0]={...files[0],bytes:new TextEncoder().encode('changed')};
 operator='0x'+'78'.repeat(20);
 await assert.rejects(async()=>publishHosted({...params,plan:await makePlan()}),/其他有效的网站操作员/);
 assert.equal(grants,1);
+let pinnedTag;
+const walletChain=confirmedPublishChain({
+ send:async()=>({blockNumber:'0x123'}),
+ call:async(_tx,tag)=>{pinnedTag=tag;},
+});
+await walletChain.call({});
+assert.equal(pinnedTag,'latest');
+await walletChain.send({});
+await walletChain.call({});
+assert.equal(pinnedTag,'0x123','Wallet mode reads at the receipt block as well');
 console.log('PASS: scoped delegated publish, two owner transactions, no duplicate writes on resume, refund, and existing operator protection.');

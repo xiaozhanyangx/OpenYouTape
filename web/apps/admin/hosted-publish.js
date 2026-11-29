@@ -1,4 +1,5 @@
 import {FetchRequest,Interface,JsonRpcProvider,Transaction,Wallet,ZeroAddress,formatEther,hexlify,keccak256,sha256} from 'ethers';
+import {confirmedPublishChain} from './publish-chain.js';
 
 const CHAIN=196,TTL=3600,CHUNK=24000;
 const registryAbi=new Interface([
@@ -206,8 +207,8 @@ export async function publishHosted({identity,chain,plan,files,execute,assertAct
   onStage('fund',formatEther(value));
   await ownerSend({to:wallet.address,value});
  }
- await execute({chain:{
-  call:chain.call,
+ const publishingChain=confirmedPublishChain({
+  call:(tx,blockTag)=>rpc.call({...tx,blockTag}),
   async send({to,data}){
    assertActive();
    if(!same(to,plan.registry)||!approved.has(data))throw new Error('链上文件状态已经变化，请重新生成发布计划');
@@ -218,5 +219,7 @@ export async function publishHosted({identity,chain,plan,files,execute,assertAct
    approved.delete(data);
    return receipt;
   },
- },plan,files,onStep});
+ },{assertActive});
+ await execute({chain:publishingChain,plan,files,onStep});
+ return publishingChain;
 }

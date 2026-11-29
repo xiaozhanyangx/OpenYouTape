@@ -114,7 +114,7 @@ export class WalletController {
  async chain(){
   const identity=await this.assert(),signal=this.abort.signal;
   return {
-   call:tx=>this.provider.request({method:'eth_call',params:[tx,'latest']}),
+   call:(tx,blockTag='latest')=>this.provider.request({method:'eth_call',params:[tx,blockTag]}),
    send:async({to,data,value,onSubmitted})=>{
     signal.throwIfAborted();
     await this.assert();

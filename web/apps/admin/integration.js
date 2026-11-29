@@ -8,6 +8,7 @@ import {siteConfig,loadRelayCatalog,loadRelayCatalogRevision,publishRelayCatalog
 import {adminAssets,releaseFiles as buildReleaseFiles} from '../../shared/site-files.js';
 import {catalogToolsView,websiteView} from './publish-view.js';
 import {hasHostedWallet,publishHosted,refundHosted} from './hosted-publish.js';
+import {confirmedPublishChain} from './publish-chain.js';
 import {encryptedRefs} from '../../shared/media.js';
 import {withOriginalFile} from './public-migration.js';
 import {MAX_LOGO_BYTES,readManagedSite,validateSiteSettings,writeManagedSite} from '../../shared/site-settings.js';
@@ -548,6 +549,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  document.addEventListener('click',async e=>{const button=e.target.closest('[data-integrate]');if(!button)return;const action=button.dataset.integrate;if(action==='retry-restore'){await restore();return;}if(action==='cancel-login'){const reason=new Error('已取消本次连接或查询，可以重新尝试。');loginAbort?.abort(reason);controller?.lock(false,reason);status('已取消连接或查询，可以重新尝试。');return;}if(action==='offline'){stopRestore();sessionStorage.removeItem(SESSION_KEY);controller?.lock(false);local=true;selectCatalog();status();return;}if(action==='lock'){stopRestore();local=false;sessionStorage.removeItem(SESSION_KEY);if(controller?.identity)controller.lock();else status();wall.querySelector('[data-integrate=wallet-connect]')?.focus();return;}if(action==='reload-catalog'){if(controller?.identity)activateCatalog();return;}if(action==='copy-site'){try{await navigator.clipboard.writeText(siteAddress);button.textContent='已复制';}catch{button.textContent='请选中地址复制';}return;}if(busy)return;if(action==='mode-load'||action==='mode-manual'){inputMode=action==='mode-load'?'load':'manual';status();return;}const circuit=document.querySelector('#circuit-input')?.value.trim();
  if(action==='refresh-storage'){await refreshUsage();document.querySelector('[data-integrate=refresh-storage]')?.focus({preventScroll:true});return;}
  const isPublishing=action==='publish'||action==='publish-hosted';
+ let lastPublishedPath;
  const isRelease=isPublishing||['catalog','catalog-cleanup','pull-catalog','zip','plan','refund-hosted','save-upload-nodes'].includes(action);
  busy=true;button.disabled=true;
  if(isRelease)for(const control of document.querySelectorAll('#publication-workspace button[data-integrate], #publication-workspace #public-circuit, #publication-workspace #include-admin'))control.disabled=true;
@@ -698,20 +700,23 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   if(JSON.stringify(siteConfig(identity.account))!==decoder.decode(planned.bytes))throw new Error('网站入口已修改，请重新生成发布计划');
   const chain=await session.chain();
   assertActive();
-  const onStep=step=>reportRelease('publish','progress','已确认 '+step.sent+' 笔交易 · '+step.path);
+  const onStep=step=>{
+   lastPublishedPath=step.path;
+   reportRelease('publish','progress','已确认 '+step.sent+' 笔交易 · '+step.path);
+  };
   if(action==='publish-hosted'){
    const manifest=await session.kernel.manifest(identity.resolved);
    if(manifest.registry.toLowerCase()!==approved.registry.toLowerCase())throw new Error('网站仓库已变化，请重新生成发布计划');
    reportRelease('publish','progress','正在准备托管发布和 gas 预算…');
-   await withContainerLock('hosted',identity,()=>publishHosted({identity,chain,plan:approved,files:filesToPublish,execute:sdk.executeSitePublish,assertActive,onStep,onStage:(stage,amount)=>{
+   const publishingChain=await withContainerLock('hosted',identity,()=>publishHosted({identity,chain,plan:approved,files:filesToPublish,execute:sdk.executeSitePublish,assertActive,onStep,onStage:(stage,amount)=>{
     const message=stage==='authorize'?'请在主钱包确认授予本容器的一小时网站写入权限。':'请在主钱包确认向临时发布钱包转入 '+amount+' OKB。';
     reportRelease('publish','progress',message);
    }}));
-   const remaining=await sdk.planSitePublish({chain,registry:approved.registry,container:approved.container,files:filesToPublish,fallback:approved.fallback.want});
+   const remaining=await sdk.planSitePublish({chain:publishingChain,registry:approved.registry,container:approved.container,files:filesToPublish,fallback:approved.fallback.want});
    if(remaining.txs)throw new Error('链上回读仍有文件或回退路径待更新，请重新生成发布计划');
   }else{
    reportRelease('publish','progress',approved.txs?'请打开钱包，逐笔确认发布交易。':'正在核验目标容器中的网页。');
-   await sdk.executeSitePublish({chain,plan:approved,files:filesToPublish,onStep});
+   await sdk.executeSitePublish({chain:confirmedPublishChain(chain,{assertActive}),plan:approved,files:filesToPublish,onStep});
   }
   assertActive();
   plan=null;releaseFiles=null;releaseFeedback.delete('plan');
@@ -727,7 +732,8 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   reportRelease(action,'success',refunded>0n?'剩余余额已退回主钱包。':'临时发布钱包暂无可退余额。');
  }
  }catch(error){
-  const message=error.code===4001?'已取消钱包操作。':error.code===-32002?'钱包中有等待确认的请求，请打开钱包处理后重试。':error.code===4902?'请在钱包添加 X Layer 主网（Chain ID 196）后重试。':error.message||'操作失败';
+  let message=error.code===4001?'已取消钱包操作。':error.code===-32002?'钱包中有等待确认的请求，请打开钱包处理后重试。':error.code===4902?'请在钱包添加 X Layer 主网（Chain ID 196）后重试。':error.message||'操作失败';
+  if(lastPublishedPath&&/^写完后/.test(message))message=lastPublishedPath+' · '+message;
   if(isPublishing){plan=null;releaseFiles=null;releaseFeedback.delete('plan');}
   if(isRelease)reportRelease(isPublishing?'publish':action,'error',message+(isPublishing?' 请检查钱包交易状态，再生成发布计划继续。':''));
   else status(message);
