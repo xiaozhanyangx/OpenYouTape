@@ -17,6 +17,7 @@ try{
  assert.notEqual(build('--circuit','https://example.com').status,0);
  assert.notEqual(build('--circuit').status,0);
  assert.notEqual(build('--catalog','backup.json').status,0);
+ assert.notEqual(build('--hosted-admin-viewer').status,0);
  assert.notEqual(build('--cache-featured-posters').status,0);
  const film={id:'film',title:'公开影片',type:'短片',year:2026,length:12};
  await writeFile(file,JSON.stringify({version:1,circuit:'123.2.0.tape',relayVersion:2,films:[film,{...film,id:'draft',title:'草稿',status:'draft'}]}));
@@ -26,8 +27,15 @@ try{
  assert.equal(catalog.relayVersion,2);
  assert.deepEqual(catalog.films.map(item=>item.id),['film']);
  assert.notEqual(build('--circuit','321.2.0','--catalog',file).status,0);
+ const hosted=build('--catalog',file,'--hosted-admin-viewer');
+ assert.equal(hosted.status,0,hosted.stderr);
+ const adminPath=name=>new URL('../dist/admin/'+name,import.meta.url);
+ assert.match(await readFile(adminPath('index.html'),'utf8'),/import\(preview\?'\.\/app\.js':'\.\/release-template\/app\.js'\)/);
+ assert.deepEqual(await readFile(adminPath('catalog.json')),await readFile(new URL('../dist/deweb/catalog.json',import.meta.url)));
+ assert.equal(JSON.parse(await readFile(adminPath('site-config.json'),'utf8')).circuit,'123.2.0.tape');
  const indexed=build('--catalog',file,'--site-url','https://example.com/');
  assert.equal(indexed.status,0,indexed.stderr);
+ await assert.rejects(()=>readFile(adminPath('catalog.json')),error=>error.code==='ENOENT');
  const seoPath=path=>new URL('../dist/deweb/'+path,import.meta.url);
  const homepage=await readFile(seoPath('index.html'),'utf8');
  assert.ok(homepage.includes('首个完全去中心化的影视系统'));

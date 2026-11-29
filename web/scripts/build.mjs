@@ -16,6 +16,8 @@ if(catalogArg>=0&&!process.argv[catalogArg+1])throw new Error('--catalog 需要�
 const snapshot=catalogArg>=0?JSON.parse(await readFile(process.argv[catalogArg+1],'utf8')):null;
 const config=siteConfig(arg>=0?process.argv[arg+1]:snapshot?.circuit);
 const catalog=snapshot?encodeSiteCatalog(config.circuit,snapshot,snapshot.relayVersion):null;
+const hostedAdminViewer=process.argv.includes('--hosted-admin-viewer');
+if(hostedAdminViewer&&!catalog)throw new Error('--hosted-admin-viewer 需要 --catalog 公开片库快照');
 const requestedFeaturedPosters=process.argv.includes('--cache-featured-posters');
 if(requestedFeaturedPosters&&!catalog)throw new Error('--cache-featured-posters 需要 --catalog 片库快照');
 if(snapshot&&snapshot.circuit!==config.circuit)throw new Error('片库快照与网站电路不匹配');
@@ -43,7 +45,20 @@ await build({...common,entryPoints:['apps/deweb/app.js'],outfile:'dist/admin/app
 await build({...common,entryPoints:['apps/deweb/public-entry.js'],outfile:'dist/deweb/app.js'});
 await copyFile('apps/admin/index.html','dist/admin/admin.html');await copyFile('apps/admin/admin.css','dist/admin/admin.css');
 const sourceHtml=await readFile('apps/deweb/index.html','utf8');
-await writeFile('dist/admin/index.html',sourceHtml.replace('</head>','<meta name="robots" content="noindex, nofollow"></head>'));
+const adminPreview=sourceHtml.replace('</head>','<meta name="robots" content="noindex, nofollow"></head>');
+const publicHomeScript=`<script type="module">
+ const circuit=new URLSearchParams(location.search).get('circuit')||'';
+ const preview=/^\\d+\\.2\\.\\d+\\.tape$/.test(circuit);
+ await import(preview?'./app.js':'./release-template/app.js');
+</script>`;
+await writeFile('dist/admin/index.html',hostedAdminViewer
+ ? adminPreview.replace('<script type="module" src="app.js"></script>',publicHomeScript)
+ : adminPreview);
+for(const [name,contents] of [['site-config.json',JSON.stringify(config,null,2)],['catalog.json',catalog]]){
+ const file='dist/admin/'+name;
+ if(hostedAdminViewer)await writeFile(file,contents);
+ else await rm(file,{force:true});
+}
 await copyFile('apps/deweb/style.css','dist/admin/style.css');
 // A deployed admin needs the generic public template beside its own assets.
 const templateDirectory='dist/admin/release-template/';

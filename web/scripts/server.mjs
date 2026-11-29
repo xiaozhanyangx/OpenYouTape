@@ -6,7 +6,7 @@ import {adminAssets,siteAssets} from '../shared/site-files.js';
 const root = fileURLToPath(new URL('../dist/admin/', import.meta.url));
 const publicRoot=fileURLToPath(new URL('../dist/deweb/',import.meta.url));
 const types = {'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.json':'application/json','.jpg':'image/jpeg','.svg':'image/svg+xml'};
-const allowed=new Set([...adminAssets,...[...Object.keys(siteAssets),'site-config.json'].map(asset=>'release-template/'+asset)]);
+const allowed=new Set([...adminAssets,'site-config.json','catalog.json',...[...Object.keys(siteAssets),'site-config.json'].map(asset=>'release-template/'+asset)]);
 http.createServer(async (req,res) => {
   try {
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
