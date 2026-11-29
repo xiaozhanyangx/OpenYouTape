@@ -1,7 +1,29 @@
 import {startRelayPlayback} from '../../shared/relay-playback.js';
 import {sourcesOf,verifiedFile,subtitleText,MAX_SUBTITLE_BYTES} from '../../shared/media.js';
 import {sampleVideo} from '../../shared/catalog.js';
-export function setupPlayback(film,media,status,{captionChoice,rememberCaption,prepared}={}){
+export const playbackRates=[0.5,0.75,1,1.25,1.5,1.75,2];
+
+export function setupPlayback(film,media,status,{captionChoice,rememberCaption,prepared,playbackRate=1,rememberRate}={}){
+ const speed=document.querySelector('#playback-rate');
+ speed.value=String(playbackRate);
+ media.defaultPlaybackRate=playbackRate;
+ media.playbackRate=playbackRate;
+ const onSpeed=()=>{
+  const rate=Number(speed.value);
+  if(restore)restore.rate=rate;
+  media.defaultPlaybackRate=rate;
+  media.playbackRate=rate;
+  rememberRate?.(rate);
+ };
+ const onRateChange=()=>{
+  const rate=media.playbackRate;
+  if(restore||!playbackRates.includes(rate))return;
+  speed.value=String(rate);
+  media.defaultPlaybackRate=rate;
+  rememberRate?.(rate);
+ };
+ speed.addEventListener('change',onSpeed);
+ media.addEventListener('ratechange',onRateChange);
  let closed=false,stopSource,activeId,restore=null;const urls=new Set(),tracks=[];const sources=sourcesOf(film),select=document.querySelector('#quality-select'),captions=document.querySelector('#subtitle-select'),retry=document.querySelector('#retry-playback');
  const onMetadata=()=>{if(!restore)return;const state=restore;restore=null;if(Number.isFinite(media.duration))media.currentTime=Math.min(state.time,Math.max(0,media.duration-.1));media.playbackRate=state.rate;if(!state.paused)media.play().catch(()=>{});};media.addEventListener('loadedmetadata',onMetadata);
  const onStatus=text=>{if(status.textContent!==text)status.textContent=text;};
@@ -88,5 +110,5 @@ export function setupPlayback(film,media,status,{captionChoice,rememberCaption,p
    media.addEventListener('loadeddata',loadDefaultCaption,{once:true});
   }else void onCaption();
  }
- return ()=>{closed=true;resetSource();media.removeEventListener('loadedmetadata',onMetadata);media.removeEventListener('loadeddata',loadDefaultCaption);retry.removeEventListener('click',onRetry);select?.removeEventListener('change',onQuality);captions?.removeEventListener('change',onCaption);tracks.forEach(t=>t.remove());urls.forEach(url=>URL.revokeObjectURL(url));};
+ return ()=>{closed=true;speed.removeEventListener('change',onSpeed);media.removeEventListener('ratechange',onRateChange);resetSource();media.removeEventListener('loadedmetadata',onMetadata);media.removeEventListener('loadeddata',loadDefaultCaption);retry.removeEventListener('click',onRetry);select?.removeEventListener('change',onQuality);captions?.removeEventListener('change',onCaption);tracks.forEach(t=>t.remove());urls.forEach(url=>URL.revokeObjectURL(url));};
 }
