@@ -83,15 +83,19 @@ async function waitForReceipt(rpc,hash){
  return receipt;
 }
 
+async function settleOwnerTransaction(rpc,{job,save}){
+ if(!job.ownerHash)return;
+ if(!hashPattern.test(job.ownerHash))throw new Error('主钱包交易记录无法读取');
+ const receipt=await waitForReceipt(rpc,job.ownerHash);
+ delete job.ownerHash;
+ save();
+ if(Number(receipt.status)!==1)throw new Error('主钱包交易执行失败，请重新生成发布计划');
+ return receipt;
+}
+
 async function settlePending(rpc,context,identity,assertActive,canResend){
  const {job,wallet,save}=context;
- if(job.ownerHash){
-  if(!hashPattern.test(job.ownerHash))throw new Error('主钱包交易记录无法读取');
-  const receipt=await waitForReceipt(rpc,job.ownerHash);
-  delete job.ownerHash;
-  save();
-  if(Number(receipt.status)!==1)throw new Error('主钱包交易执行失败，请重新生成发布计划');
- }
+ await settleOwnerTransaction(rpc,context);
  if(!job.raw)return;
  const tx=Transaction.from(job.raw);
  const method=registryAbi.getFunction(tx.data.slice(0,10));
@@ -188,12 +192,10 @@ export async function publishHosted({identity,chain,plan,files,execute,assertAct
  if(!same(operator,wallet.address)&&!same(operator,ZeroAddress)&&seconds>0){
   throw new Error('当前容器已有其他有效的网站操作员。可使用逐笔确认，或等现有授权到期后再托管发布');
  }
- const rememberOwnerHash=hash=>{job.ownerHash=hash;save();};
  async function ownerSend(tx){
   assertActive();
-  await chain.send({...tx,onSubmitted:rememberOwnerHash});
-  delete job.ownerHash;
-  save();
+  await chain.send({...tx,onSubmitted:hash=>{job.ownerHash=hash;save();}});
+  return settleOwnerTransaction(rpc,context);
  }
  if(!canEdit||seconds<120){
   onStage('authorize');
@@ -205,16 +207,22 @@ export async function publishHosted({identity,chain,plan,files,execute,assertAct
  if(balance<budget){
   const value=budget-balance;
   onStage('fund',formatEther(value));
-  await ownerSend({to:wallet.address,value});
+  const receipt=await ownerSend({to:wallet.address,value});
+  if(await rpc.getBalance(wallet.address,receipt.blockNumber)<budget){
+   throw new Error('转账已确认，但临时发布钱包没有收到足够的 OKB。请在主钱包核对这笔转账的收款地址和金额。');
+  }
  }
  const publishingChain=confirmedPublishChain({
   call:(tx,blockTag)=>rpc.call({...tx,blockTag}),
   async send({to,data}){
    assertActive();
    if(!same(to,plan.registry)||!approved.has(data))throw new Error('链上文件状态已经变化，请重新生成发布计划');
-   const estimate=await rpc.estimateGas({from:wallet.address,to,data,gasPrice});
+   const estimate=await rpc.estimateGas({from:wallet.address,to,data});
    const gasLimit=estimate*115n/100n;
    if(gasLimit>approved.get(data))throw new Error('本次写入的 gas 超过托管预算，请重新生成发布计划');
+   if(await rpc.getBalance(wallet.address)<gasLimit*gasPrice){
+    throw new Error('临时发布钱包的 OKB 余额不足。重新生成计划并确认托管转入 OKB 后，可继续发布。');
+   }
    const receipt=await sendTemporary(rpc,context,{to,data,gasPrice,gasLimit},assertActive);
    approved.delete(data);
    return receipt;

@@ -21,7 +21,7 @@ const identity={address:owner,account:'123.2.0.tape',resolved:{container}};
 const storage=new Map(),entries=new Map(),receipts=new Map(),stages=[];
 globalThis.sessionStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
 let operator=ZeroAddress,expires=0n,fallback='',nonce=0,balance=0n,refunded=0n;
-let grants=0,funds=0,uploads=0,loseAck=true,pinnedReads=0,delayBlock=true;
+let grants=0,funds=0,uploads=0,loseAck=true,pinnedReads=0,delayBlock=true,creditFunding=true;
 const accountEquals=(a,b)=>a.toLowerCase()===b.toLowerCase();
 const chain={
  async call({to,data,from}){
@@ -43,7 +43,7 @@ const chain={
  async send({to,data,value,onSubmitted}){
   const hash='0x'+String(receipts.size+1).padStart(64,'0');
   onSubmitted(hash);
-  receipts.set(hash,{status:1});
+  receipts.set(hash,{status:1,blockNumber:100});
   if(data){
    const {name,args}=abi.parseTransaction({data});
    assert.equal(to,registry);
@@ -55,7 +55,8 @@ const chain={
    grants++;
   }else{
    assert.ok(accountEquals(to,operator));
-   balance+=value;funds++;
+   if(creditFunding)balance+=value;
+   funds++;
   }
  },
 };
@@ -104,7 +105,10 @@ const rpc={
   return '0x'+'0'.repeat(64);
  },
  getTransactionCount:async()=>nonce,
- estimateGas:async({data})=>data?100000n:21000n,
+ estimateGas:async({data,gasPrice})=>{
+  assert.equal(gasPrice,undefined,'Gas simulation runs independently of the temporary wallet balance');
+  return data?100000n:21000n;
+ },
  getTransactionReceipt:async hash=>receipts.get(hash),
  waitForTransaction:async hash=>receipts.get(hash),
 };
@@ -133,6 +137,10 @@ files[0]={...files[0],bytes:new TextEncoder().encode('changed')};
 operator='0x'+'78'.repeat(20);
 await assert.rejects(async()=>publishHosted({...params,plan:await makePlan()}),/其他有效的网站操作员/);
 assert.equal(grants,1);
+operator=ZeroAddress;
+creditFunding=false;
+await assert.rejects(async()=>publishHosted({...params,plan:await makePlan()}),/转账已确认，但临时发布钱包没有收到足够的 OKB/);
+assert.equal(uploads,3,'A confirmed transaction without the expected credit cannot trigger contract writes');
 let pinnedTag;
 const walletChain=confirmedPublishChain({
  send:async()=>({blockNumber:'0x123'}),
