@@ -1,11 +1,17 @@
 import {decodeFileKey} from './file-keys.js';
+import {readStartupCache,writeStartupCache} from './relay-startup-cache.js';
+import {startupPreference} from './relay-startup-preference.js';
 
 const officialNode = /^relay[1-5]\.taperelay\.com:(443|4246)$/;
+const alternatePort=endpoint=>officialNode.test(endpoint)
+ ? endpoint.replace(/:(443|4246)$/,(_,port)=>port==='443'?':4246':':443')
+ : endpoint;
 const retryableRead = new Set(['unreachable', 'http-0', 'http-502', 'http-503', 'http-504']);
 export const canRetryRelayRead = error => retryableRead.has(error?.code);
 const OBJECT_READ_TIMEOUT_MS = 180000;
 const IDLE_TIMEOUT_MS = 15000;
 const CACHED_OBJECTS = 8;
+const PERSISTED_STARTUP_OBJECTS = 6;
 const READ_BATCH_SIZE = 3;
 const STARTUP_REPLICA_DELAY_MS = 650;
 const objectPath = /\/v1\/objects\/[a-f0-9]{64}$/;
@@ -62,9 +68,10 @@ export function createRelayObjectClient(sdk, {signal, onRead, onReadError, onPro
  return {...client, async getObject(server, hash, options) {
   signal?.throwIfAborted();
   const primary = preferredPorts.get(server) ?? server;
+  let started=performance.now();
   try {
    const bytes = await objectClient.getObject(primary, hash, options);
-   onRead?.(server);
+   onRead?.(server,primary,performance.now()-started);
    return bytes;
   } catch (error) {
    signal?.throwIfAborted();
@@ -72,12 +79,13 @@ export function createRelayObjectClient(sdk, {signal, onRead, onReadError, onPro
     onReadError?.(server, error);
     throw error;
    }
-   const fallback = primary.endsWith(':443') ? primary.replace(/:443$/, ':4246') : primary.replace(/:4246$/, ':443');
+   const fallback = alternatePort(primary);
+   started=performance.now();
    let bytes;
    try { bytes = await objectClient.getObject(fallback, hash, options); }
    catch (fallbackError) { onReadError?.(server, fallbackError); throw fallbackError; }
    preferredPorts.set(server, fallback);
-   onRead?.(server);
+   onRead?.(server,fallback,performance.now()-started);
    return bytes;
   }
  }};
@@ -85,10 +93,10 @@ export function createRelayObjectClient(sdk, {signal, onRead, onReadError, onPro
 
 // At startup a slow replica should not hold up the first frame. Keep up to two
 // replicas in flight for each object and stop the losing request after validation.
-async function readStartupObject(sdk, candidates, hash, options, {signal,onProgress,preferredPorts,prefer}) {
+async function readStartupObject(sdk, candidates, hash, options, {signal,onProgress,preferredPorts,prefer,onRead}) {
  const abort = new AbortController();
  const raceSignal = signal ? AbortSignal.any([signal,abort.signal]) : abort.signal;
- const client = createRelayObjectClient(sdk,{signal:raceSignal,onProgress,preferredPorts,mirrors:null});
+ const client = createRelayObjectClient(sdk,{signal:raceSignal,onProgress,preferredPorts,mirrors:null,onRead});
  let timer;
  const read = async () => {
   let lastError;
@@ -116,19 +124,36 @@ async function readStartupObject(sdk, candidates, hash, options, {signal,onProgr
  }
 }
 
-function createMediaReaderClient(sdk,ref,{signal,onProgress,onObjectRead}={}){
+function createMediaReaderClient(sdk,ref,{signal,onProgress,onObjectRead,persistStartup=false}={}){
  const servers = [...ref.servers];
- const preferredPorts = new Map();
+ const preference=persistStartup?startupPreference(servers,alternatePort):null;
+ const preferredPorts=preference?.preferredPorts??new Map();
  const prefer = server => {
   const index = servers.indexOf(server);
   if (index > 0) servers.unshift(...servers.splice(index, 1));
  };
- let startup=true;
- const client = createRelayObjectClient(sdk,{signal,onProgress,preferredPorts,onRead:prefer});
+ let startup=true,persistedObjects=0;
+ const client = createRelayObjectClient(sdk,{signal,onProgress,preferredPorts,onRead:(server,endpoint,ms)=>{
+  if(startup)preference?.record(server,endpoint,ms);
+  prefer(server);
+ }});
  const readObject = async (hash,options) => {
+  const useCache=persistStartup&&startup&&persistedObjects<PERSISTED_STARTUP_OBJECTS;
+  if(useCache){
+   persistedObjects++;
+   const cached=await readStartupCache(hash,options?.maxBytes);
+   signal?.throwIfAborted();
+   if(cached){
+    onObjectRead?.();
+    return cached;
+   }
+  }
   const bytes = startup && servers.length > 1
-   ? await readStartupObject(sdk,[...servers],hash,options,{signal,onProgress,preferredPorts,prefer})
+   ? await readStartupObject(sdk,preference?.order()??[...servers],hash,options,{
+    signal,onProgress,preferredPorts,prefer,onRead:preference?.record,
+   })
    : await sdk.readObject(client,[...servers],hash,options);
+  if(useCache&&!signal?.aborted)writeStartupCache(hash,bytes);
   onObjectRead?.();
   return bytes;
  };
@@ -169,7 +194,7 @@ export async function openRelayFileWithKey(sdk,ref,fileKey,options){
 }
 
 export async function openRelayVideo(sdk,ref,{signal,onProgress,onObjectRead}={}){
- const options={signal,onProgress,onObjectRead};
+ const options={signal,onProgress,onObjectRead,persistStartup:true};
  if(ref.envelope)throw new Error('此片源等待发布公开版本');
  const {client,servers,finishStartup}=createMediaReaderClient(sdk,ref,options);
  const bytes=await sdk.readObject(client,servers,ref.manifest,{maxBytes:16384});

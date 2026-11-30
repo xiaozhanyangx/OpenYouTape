@@ -44,6 +44,8 @@ try{
  const detail=await readFile(seoPath('films/film/index.html'),'utf8');
  assert.ok(detail.includes('<link rel="canonical" href="https://example.com/films/film/">'));
  assert.match(detail,/<head><base href="\/">.*?<link rel="stylesheet" href="style\.css">/s);
+ assert.match(detail,/<link rel="preload" href="catalog\.json" as="fetch" crossorigin>/);
+ assert.match(detail,/<link rel="modulepreload" href="sdk\.bundle\.js">/);
  assert.ok(detail.includes('href="/films/film/#/watch/film"'));
  assert.ok(detail.includes('<h1>公开影片</h1>'));
  assert.deepEqual(await readdir(seoPath('films/')),['film']);

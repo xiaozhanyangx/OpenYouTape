@@ -45,6 +45,12 @@ await build({...common,entryPoints:['apps/deweb/app.js'],outfile:'dist/admin/app
 await build({...common,entryPoints:['apps/deweb/public-entry.js'],outfile:'dist/deweb/app.js'});
 await copyFile('apps/admin/index.html','dist/admin/admin.html');await copyFile('apps/admin/admin.css','dist/admin/admin.css');
 const sourceHtml=await readFile('apps/deweb/index.html','utf8');
+const publicHtml=sourceHtml.replace('</head>',[
+ '<link rel="preload" href="catalog.json" as="fetch" crossorigin>',
+ '<link rel="preload" href="site-config.json" as="fetch" crossorigin>',
+ '<link rel="modulepreload" href="sdk.bundle.js">',
+ '</head>',
+].join('\n'));
 const adminPreview=sourceHtml.replace('</head>','<meta name="robots" content="noindex, nofollow"></head>');
 const publicHomeScript=`<script type="module">
  const circuit=new URLSearchParams(location.search).get('circuit')||'';
@@ -63,14 +69,14 @@ await copyFile('apps/deweb/style.css','dist/admin/style.css');
 // A deployed admin needs the generic public template beside its own assets.
 const templateDirectory='dist/admin/release-template/';
 await Promise.all(Object.keys(siteAssets).map(asset=>asset==='index.html'
- ?writeFile(templateDirectory+asset,sourceHtml)
+ ?writeFile(templateDirectory+asset,publicHtml)
  :copyFile(asset==='app.js'?'dist/deweb/app.js':'dist/admin/'+asset,templateDirectory+asset)));
 await writeFile(templateDirectory+'site-config.json',JSON.stringify(siteConfig(),null,2));
 const films=catalog?JSON.parse(new TextDecoder().decode(catalog)).films:[];
 const featuredPosters=await writeFeaturedPosters('dist/deweb',films,{enabled:!!catalog&&(!!origin||requestedFeaturedPosters)});
 const html=featuredPosters.length
- ? sourceHtml.replace('<html lang="zh-CN"','<html lang="zh-CN" data-featured-posters="'+featuredPosters.join(' ')+'"')
- : sourceHtml;
+ ? publicHtml.replace('<html lang="zh-CN"','<html lang="zh-CN" data-featured-posters="'+featuredPosters.join(' ')+'"')
+ : publicHtml;
 await clearPublicSeo();
 if(origin)await writePublicSeo({template:html,origin,films});
 else await writeFile('dist/deweb/index.html',html);

@@ -5,7 +5,7 @@ globalThis.__OYT_PUBLIC__=true;
 setPublicCatalogStatus('loading');
 
 async function readJSON(path){
- const response=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+ const response=await fetch(path,{signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw new Error('无法读取 '+path);
  return response.json();
 }

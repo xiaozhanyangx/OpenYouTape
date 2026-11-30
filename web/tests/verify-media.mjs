@@ -8,6 +8,7 @@ import {uploadAsset} from '../shared/upload-asset.js';
 import {adaptiveNodeUploads} from '../shared/upload-concurrency.js';
 import {removeAsset,resourceEntries,checkAssets} from '../apps/admin/resources.js';
 import {openRelayVideo,openRelayFileWithKey,relayObjectFetch} from '../shared/relay-read.js';
+import {writeStartupCache} from '../shared/relay-startup-cache.js';
 import {planPublicFile,readObject,readFile,parseManifest,generateKeyPair,planEncryptedFile,openEncryptedFileWithKey,uploadToServers} from '@taperelay/client';
 import {createStoreClient} from '@tapestore/client';
 const ref={manifest:'b'.repeat(64),account:'1.2.0.tape',servers:['relay1.taperelay.com:443']};
@@ -165,6 +166,57 @@ try {
  assert.equal(stalledRequestAborted,true,'A validated backup replica cancels a stalled startup request');
  assert.deepEqual(await hedgedReader.read(0,16),bytes.slice(0,16));
 } finally { globalThis.fetch=originalFetch; }
+const remembered=new Map();
+const historyStorage={getItem:key=>remembered.get(key),setItem:(key,value)=>remembered.set(key,value)};
+Object.defineProperty(globalThis,'sessionStorage',{value:historyStorage,configurable:true});
+try{
+ globalThis.fetch=mockRelayFetch;
+ const measuredSdk={readObject,readFile,parseManifest,createStoreClient};
+ const ref={manifest:plan.manifestObject.sha256,servers:['relay3.taperelay.com:443','relay2.taperelay.com:4246']};
+ stalledRequestAborted=false;
+ await openRelayVideo(measuredSdk,ref);
+ assert.equal(stalledRequestAborted,true);
+ requests.length=0;
+ await openRelayVideo(measuredSdk,ref);
+ assert.match(requests[0],/^relay2\.taperelay\.com\/v1\/objects\//,'The next reader starts with the fast node and its working HTTPS port');
+ assert.ok(!requests.some(request=>request.startsWith('relay3.')),'A fast response avoids a second request');
+}finally{globalThis.fetch=originalFetch;delete globalThis.sessionStorage;}
+
+const cachedObjects=new Map();
+const fakeCache={
+ match:async key=>cachedObjects.has(key)?new Response(cachedObjects.get(key)):undefined,
+ keys:async()=>[...cachedObjects.keys()],
+ put:async(key,response)=>{cachedObjects.set(key,await response.arrayBuffer());},
+ delete:async key=>cachedObjects.delete(key),
+};
+globalThis.caches={open:async()=>fakeCache};
+globalThis.location=new URL('https://viewer.test/');
+try{
+ const ref={manifest:plan.manifestObject.sha256,servers:['relay2.taperelay.com:443']};
+ const firstReader=await openRelayVideo(relaySdk,ref);
+ assert.deepEqual(await firstReader.read(0,16),bytes.slice(0,16));
+ for(let attempt=0;cachedObjects.size<3&&attempt<50;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(cachedObjects.size,3,'Startup persists the verified manifest, index and first block');
+ requests.length=0;
+ const replay=await openRelayVideo(relaySdk,ref);
+ assert.deepEqual(await replay.read(0,16),bytes.slice(0,16));
+ assert.deepEqual(requests,[],'Reopening a video reuses verified startup objects');
+ const firstKey=[...cachedObjects.keys()].find(key=>key.endsWith(plan.chunkHashes[0]));
+ cachedObjects.set(firstKey,new Uint8Array([255]).buffer);
+ const corruptedReplay=await openRelayVideo(relaySdk,ref);
+ assert.deepEqual(await corruptedReplay.read(0,16),bytes.slice(0,16));
+ assert.equal(requests.filter(url=>url.endsWith(plan.chunkHashes[0])).length,1,'A corrupt cached block is fetched again from the relay');
+ corruptedReplay.finishStartup();
+ await corruptedReplay.read(chunkSize,bytes.length);
+ assert.ok(![...cachedObjects.keys()].some(key=>key.endsWith(plan.chunkHashes.at(-1))),'Later blocks are excluded from startup caching');
+ const hashes=Array.from({length:30},(_,index)=>index.toString(16).padStart(64,'0'));
+ for(const hash of hashes)writeStartupCache(hash,new Uint8Array(1));
+ for(let attempt=0;!cachedObjects.has('https://viewer.test/.youtape-cache/video/'+hashes.at(-1))&&attempt<50;attempt++){
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal(cachedObjects.size,24,'The persistent startup cache has a fixed entry cap');
+ assert.ok(!cachedObjects.has(firstKey),'Older entries are evicted as new objects arrive');
+}finally{delete globalThis.caches;delete globalThis.location;}
 const progress=[];
 const timedRead=relayObjectFetch(async (url,{signal})=>new Response(new ReadableStream({
  async pull(stream){

@@ -179,7 +179,7 @@ function syncPlaybackWarmup(page,film){
  if(page==='watch'){
   const preparation=warmedFilm?.preparation;
   warmedFilm=null;
-  return preparation;
+  return preparation??(key?prepareRelayPlayback(ref,{prebuffer:true}):undefined);
  }
  if(page==='film'&&key&&!warmedFilm&&!navigator.connection?.saveData){
   warmedFilm={key,preparation:prepareRelayPlayback(ref,{prebuffer:true})};
