@@ -307,6 +307,7 @@ npm run dev
 - [DeWEB 手动构建与部署](web/apps/deweb/README.md)
 - [开发命令](web/README.md)
 - [系统是否需要后端](docs/backend.md)
+- [可选：经由 Spool 上传（S3 网关）](docs/spool.md)
 
 代码采用 [MIT 许可证](web/LICENSE)。第三方素材和依赖遵循各自许可，见 [素材说明](web/THIRD_PARTY.md)。
 

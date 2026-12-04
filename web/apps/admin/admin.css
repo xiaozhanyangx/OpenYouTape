@@ -649,3 +649,5 @@
  .bulk-table td[data-column]::before{content:attr(data-column);display:block;margin-bottom:3px;color:var(--muted);font-size:11px}
  .bulk-table td:last-child{justify-self:end}
 }
+.spool-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin:4px 0 14px}.spool-fields .field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;color:var(--release-muted)}.spool-fields input{box-sizing:border-box;min-width:0}.spool-toggle{display:flex;align-items:center;gap:9px;font-size:13px;margin:0 0 10px}.spool-toggle input{width:16px;height:16px;accent-color:#ff7041}.spool-panel .storage-controls{justify-content:flex-end}
+@media(max-width:760px){.spool-fields{grid-template-columns:1fr}}

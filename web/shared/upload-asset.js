@@ -61,12 +61,20 @@ async function transmitAsset({sdk,account,servers,auth,file,kind,contentType,sig
  }finally{adaptive?.close();clearTimeout(timer);}
 }
 
-export async function uploadAsset({sdk,controller,file,kind,signal,onProgress,onChecking,onStalled,onModeChange,selectServers}){
+// Checks a file for its kind and returns it ready to store (subtitles become VTT) with its content type.
+// Shared by the SDK route below and the optional Spool route (spool-route.js).
+export async function prepareAsset(file,kind){
  if(!file)throw new Error('请先选择文件');if(!['poster','video','subtitle'].includes(kind))throw new Error('资源类型无效');
  let contentType;
  if(kind==='poster'){if(file.size<=0)throw new Error('海报不能为空');contentType=imageType(new Uint8Array(await file.slice(0,16).arrayBuffer()));}
  else if(kind==='subtitle'){if(!/\.(vtt|srt)$/i.test(file.name)||file.size<1||file.size>MAX_SUBTITLE_BYTES)throw new Error('请选择不超过 2 MiB 的 UTF-8 VTT / SRT 字幕');const text=subtitleText(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));file=new File([text],file.name.replace(/\.(srt|vtt)$/i,'.vtt'),{type:'text/vtt'});if(file.size>MAX_SUBTITLE_BYTES)throw new Error('转换后的字幕超过 2 MiB');contentType='text/vtt';}
  else{if(!/\.(mp4|webm)$/i.test(file.name))throw new Error('请选择 MP4 或 WebM 文件');contentType=/\.webm$/i.test(file.name)?'video/webm':'video/mp4';}
+ return {file,contentType};
+}
+
+export async function uploadAsset({sdk,controller,file,kind,signal,onProgress,onChecking,onStalled,onModeChange,selectServers}){
+ let contentType;
+ ({file,contentType}=await prepareAsset(file,kind));
  const identity=await controller.assert(),epoch=controller.epoch;
  const active=signal?AbortSignal.any([signal,controller.abort.signal]):controller.abort.signal;
  const {account}=identity;
