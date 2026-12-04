@@ -46,7 +46,7 @@ function uploadNodeOption(server,selected,draft){
  </label>`;
 }
 
-export function storageView({identity,usage,selected=[],draft=selected,busy}){
+export function storageView({identity,usage,selected=[],draft=selected,busy,spool=null}){
  const servers=identity?.servers??[];
  const unavailable=busy||!identity||!servers.length;
  return `<header class="release-hero"><div><h1>存储节点</h1><p>查看当前电路在各 TapeRelay 节点的用量和配额。</p></div>${identity?`<div class="release-target"><span class="release-target-label">当前电路 <span>X Layer 主网</span></span><strong>${esc(identity.account)}</strong></div>`:''}</header>
@@ -67,6 +67,21 @@ export function storageView({identity,usage,selected=[],draft=selected,busy}){
   <p class="upload-node-hint">每台选中的节点各存一份，占用各自的配额。片库清单仍同步到所有配置节点。</p>
   <div class="storage-controls"><p data-upload-selection-state aria-live="polite"></p><button type="button" class="button primary" data-integrate="save-upload-nodes" disabled>保存上传设置</button></div>
   <p class="release-feedback" data-release-feedback="save-upload-nodes" role="status" hidden></p>
+ </section>
+ <section class="release-panel release-workflow storage-panel spool-panel" aria-labelledby="spool-heading" data-spool-panel>
+  <div class="release-panel-title">
+   <div><h2 id="spool-heading">Spool 网关（可选）</h2><p>经由 <a href="https://github.com/miracle352/spool" target="_blank" rel="noopener">Spool</a> 上传：它说 S3 协议，文件照样以 TapeRelay 公开文件存到它所在电路的节点，并自动核对和修补副本。也可以先用 aws cli、rclone 等 S3 工具批量上传，再在这里使用。</p></div>
+  </div>
+  <div class="spool-fields">
+   <label class="field">网关地址<input name="spool-endpoint" placeholder="https://spoolhq.xyz" value="${esc(spool?.endpoint??'')}" spellcheck="false" autocomplete="off"></label>
+   <label class="field">桶（需公开）<input name="spool-bucket" placeholder="openyoutape" value="${esc(spool?.bucket??'')}" spellcheck="false" autocomplete="off"></label>
+   <label class="field">Access key<input name="spool-access" value="${esc(spool?.accessKey??'')}" spellcheck="false" autocomplete="off"></label>
+   <label class="field">Secret key<input name="spool-secret" type="password" placeholder="${spool?.secretKey?'已保存，留空则不修改':''}" autocomplete="new-password"></label>
+  </div>
+  <label class="spool-toggle"><input type="checkbox" name="spool-enabled" ${spool?.enabled?'checked':''}> 新上传的视频、海报和字幕经由 Spool 存储</label>
+  <p class="upload-node-hint">密钥只保存在这个浏览器里，不会写进片库或发布的网站。文件记在 Spool 网关所在的电路名下，建议在自己的电路上运行 Spool。桶必须公开（创建时加 x-amz-acl: public-read），否则 Spool 会加密，观众无法播放。</p>
+  <div class="storage-controls"><button type="button" class="button glass" data-integrate="check-spool">检查连接</button><button type="button" class="button primary" data-integrate="save-spool">保存</button></div>
+  <p class="release-feedback" data-release-feedback="save-spool" role="status" hidden></p>
  </section>
 `:''}`;
 }
