@@ -258,6 +258,7 @@ On another device or browser, connect the holder wallet and pick the same circui
 - [Manual DeWEB build and deployment (Chinese)](web/apps/deweb/README.md)
 - [Development commands (Chinese)](web/README.md)
 - [Backend architecture (Chinese)](docs/backend.md)
+- [Optional: upload through Spool (S3 gateway)](docs/spool.md)
 
 The code is available under the [MIT License](web/LICENSE). Third-party assets and dependencies follow their own licenses. [Third-party notices](web/THIRD_PARTY.md)
 

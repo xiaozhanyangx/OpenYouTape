@@ -1,7 +1,8 @@
 import {abortable} from '../../shared/abortable.js';
 import {loginView,icon} from './login-view.js';
 import {checkAssets,resourceEntries,withServers} from './resources.js';
-import {uploadAsset} from '../../shared/upload-asset.js';
+import {uploadAsset,prepareAsset} from '../../shared/upload-asset.js';
+import {readSpoolRoute,saveSpoolRoute,checkSpoolRoute,spoolUploadAsset} from '../../shared/spool-route.js';
 import {SessionInvalidError,WalletController} from './wallet-controller.js';
 import {publicCatalog,validateCatalog} from '../../shared/catalog.js';
 import {siteConfig,loadRelayCatalog,loadRelayCatalogRevision,publishRelayCatalog,catalogPointerReader,requirePointer,CATALOG_POINTER} from '../../shared/catalog-relay.js';
@@ -267,7 +268,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
    const selected=identity?uploadNodes(identity):[];
    const draft=uploadDraft?.identity===identity?uploadDraft?.selected:undefined;
    const focused=workspace.contains(document.activeElement)&&document.activeElement.name==='upload-node'?document.activeElement.value:null;
-   workspace.innerHTML=storageView({identity,usage:current,selected,draft,busy});
+   workspace.innerHTML=storageView({identity,usage:current,selected,draft,busy,spool:readSpoolRoute()});
    const picker=workspace.querySelector('[data-upload-nodes-panel]');
    if(picker)syncUploadSelection(picker);
    if(focused)[...workspace.querySelectorAll('input[name=upload-node]')].find(input=>input.value===focused)?.focus({preventScroll:true});
@@ -486,7 +487,11 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   const session=controller;
   if(!session?.identity)throw new Error('请先在顶部登录钱包后再上传资源');
   const epoch=session.epoch;
-  const uploaded=await uploadAsset({sdk,controller:session,file,kind,signal,onProgress,onChecking,onStalled,onModeChange,
+  // Optional route: store through the maintainer's Spool gateway (S3 API) instead of the SDK. Saved in this browser only.
+  const route=readSpoolRoute();
+  const uploaded=route?.enabled
+   ?await (async()=>{const prepared=await prepareAsset(file,kind);return spoolUploadAsset({route,file:prepared.file,kind,contentType:prepared.contentType,signal,onProgress,onChecking});})()
+   :await uploadAsset({sdk,controller:session,file,kind,signal,onProgress,onChecking,onStalled,onModeChange,
    selectServers:allNodes?undefined:uploadNodes});
   if(controller!==session||session.epoch!==epoch)throw new Error('上传期间已切换容器');
   signal?.throwIfAborted();
@@ -552,7 +557,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
  const isPublishing=action==='publish'||action==='publish-hosted';
  const isPublicAccess=action==='check-public-access'||action==='enable-public-access';
  let lastPublishedPath;
- const isRelease=isPublishing||isPublicAccess||['catalog','catalog-cleanup','pull-catalog','zip','plan','refund-hosted','save-upload-nodes'].includes(action);
+ const isRelease=isPublishing||isPublicAccess||['catalog','catalog-cleanup','pull-catalog','zip','plan','refund-hosted','save-upload-nodes','save-spool','check-spool'].includes(action);
  busy=true;button.disabled=true;
  if(isRelease)for(const control of document.querySelectorAll('#publication-workspace button[data-integrate], #publication-workspace #public-circuit, #publication-workspace #include-admin'))control.disabled=true;
  const isDirectLogin=action==='manual-connect'||action==='recent-connect';
@@ -603,6 +608,19 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   saveUploadNodes(identity,names);
   uploadDraft=null;
   reportRelease(action,'success',`已保存 ${names.length} 个上传节点。`);
+ }
+ if(action==='save-spool'||action==='check-spool'){
+  const form=document.querySelector('#publication-workspace [data-spool-panel]');
+  const value=name=>form?.querySelector(`[name=${name}]`)?.value??'';
+  const route={endpoint:value('spool-endpoint'),accessKey:value('spool-access'),secretKey:value('spool-secret')||readSpoolRoute()?.secretKey,bucket:value('spool-bucket'),enabled:!!form?.querySelector('[name=spool-enabled]')?.checked};
+  if(action==='check-spool'){
+   reportRelease('save-spool','progress','正在检查 Spool 网关和桶…');
+   const {account,servers}=await checkSpoolRoute(route);
+   reportRelease('save-spool','success',`连接正常：文件会存到电路 ${account} 的 ${servers.length} 个 TapeRelay 节点，桶是公开的。`);
+  }else{
+   const saved=saveSpoolRoute(route);
+   reportRelease('save-spool','success',saved.enabled?'已保存。新上传的视频、海报和字幕会经由 Spool 存储。':'已保存，Spool 上传未启用。');
+  }
  }
  if(action==='check-assets'){
   const note=document.querySelector('#copy-status');
@@ -756,7 +774,7 @@ export function setupIntegration({getFilms,save,selectCatalog,catalogReady,siteL
   let message=error.code===4001?'已取消钱包操作。':error.code===-32002?'钱包中有等待确认的请求，请打开钱包处理后重试。':error.code===4902?'请在钱包添加 X Layer 主网（Chain ID 196）后重试。':error.message||'操作失败';
   if(lastPublishedPath&&/^写完后/.test(message))message=lastPublishedPath+' · '+message;
   if(isPublishing){plan=null;releaseFiles=null;releaseFeedback.delete('plan');}
-  if(isRelease)reportRelease(isPublishing?'publish':isPublicAccess?'public-access':action,'error',message+(isPublishing?' 请检查钱包交易状态，再生成发布计划继续。':''));
+  if(isRelease)reportRelease(isPublishing?'publish':isPublicAccess?'public-access':action==='check-spool'?'save-spool':action,'error',message+(isPublishing?' 请检查钱包交易状态，再生成发布计划继续。':''));
   else status(message);
  }finally{clearTimeout(directTimer);busy=false;button.disabled=false;if(isRelease){
   panel();
