@@ -70,7 +70,7 @@ export function storageView({identity,usage,selected=[],draft=selected,busy,spoo
  </section>
  <section class="release-panel release-workflow storage-panel spool-panel" aria-labelledby="spool-heading" data-spool-panel>
   <div class="release-panel-title">
-   <div><h2 id="spool-heading">Spool 网关（可选）</h2><p>经由 <a href="https://github.com/miracle352/spool" target="_blank" rel="noopener">Spool</a> 上传：它说 S3 协议，文件照样以 TapeRelay 公开文件存到它所在电路的节点，并自动核对和修补副本。也可以先用 aws cli、rclone 等 S3 工具批量上传，再在这里使用。</p></div>
+   <div><h2 id="spool-heading">Spool 网关（可选）</h2><p>经由 <a href="https://github.com/miracle352/spool" target="_blank" rel="noopener">Spool</a> 上传：Spool 兼容 S3 协议，收到的文件会以 TapeRelay 公开文件存到网关所在电路的节点，并自动核对、修补副本。也可以先用 aws cli、rclone 等 S3 工具批量上传。</p></div>
   </div>
   <div class="spool-fields">
    <label class="field">网关地址<input name="spool-endpoint" placeholder="https://spoolhq.xyz" value="${esc(spool?.endpoint??'')}" spellcheck="false" autocomplete="off"></label>

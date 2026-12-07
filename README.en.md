@@ -97,6 +97,16 @@ For the initial deployment, upload your media and publish the website with a cat
 
 Saving, listing, or unlisting a film first changes the local catalog. Use **Update catalog** to sync those changes for viewers. The dashboard signs the update with your login authorization. Unlisting leaves the TapeRelay files in storage.
 
+### 🗄️ Optional: upload through Spool
+
+The **Storage nodes** page can route uploads through an optional Spool gateway: videos, posters, and subtitles go in over the S3 API, Spool stores them as TapeRelay public files, and viewers play them exactly as before. Turn the switch off to return to the default SDK upload.
+
+- **S3-compatible ingress, not any S3 backend.** Spool must turn files into TapeRelay chunks and manifests and expose `/_spool/public` and `/_spool/object`. Plain AWS S3, MinIO, or R2 cannot serve as the media backend on their own.
+- **Keys stay in this browser.** The access key and secret key live in localStorage and are never written to the catalog or the published site. Re-enter them in another browser, and clear site data on shared machines.
+- **The bucket must be public.** Spool encrypts objects in a private bucket, so viewers cannot play them; the dashboard refuses such a bucket.
+- **Prefer running Spool on the same circuit.** Replica checks and old-object cleanup only cover files owned by the signed-in circuit. With a gateway on another circuit, manage replicas in the Spool console, and note that replaced or unlisted media is not released by the dashboard.
+- Bulk imports can also go through aws cli, rclone, or other S3 tools. See [Spool upload notes](docs/spool.md).
+
 ### 🔑 Do I need a server, account, or wallet?
 
 Maintainers use the circuit-holder wallet to authorize uploads and publishing. The dashboard never asks for that wallet's private key, recovery phrase, or API key. Viewers can watch without signing in.
